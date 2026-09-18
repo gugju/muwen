@@ -1,0 +1,150 @@
+{
+  "project": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e",
+  "tab1_extract_images": {
+    "images": 203
+  },
+  "tab2_move20": {
+    "total": 203,
+    "sampled": 40,
+    "train": 28,
+    "val": 12,
+    "train_imgs": 28,
+    "val_imgs": 12,
+    "remaining": 163
+  },
+  "tab3_label": {
+    "train": {
+      "labeled": 0,
+      "fallback": 28,
+      "empty": 0
+    },
+    "train_txt": 28,
+    "val": {
+      "labeled": 0,
+      "fallback": 12,
+      "empty": 0
+    },
+    "val_txt": 12
+  },
+  "tab4_train": {
+    "save_dir": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n",
+    "weights": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n\\weights\\best.pt"
+  },
+  "tab5_predict": {
+    "copied_txt": 0,
+    "refill": {
+      "labeled": 0,
+      "fallback": 163,
+      "empty": 0
+    },
+    "fallback_txt": 0,
+    "rest_labels": 163
+  },
+  "tab6_split": {
+    "total": 163,
+    "train": 114,
+    "val": 32,
+    "test": 17,
+    "missing": 0
+  },
+  "tab7_train2": {
+    "save_dir": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n-2",
+    "weights": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n-2\\weights\\best.pt"
+  },
+  "steps": [
+    {
+      "tab": 1,
+      "title": "视频抽帧",
+      "status": "PASS",
+      "seconds": 3.07,
+      "result": {
+        "images": 203
+      }
+    },
+    {
+      "tab": 2,
+      "title": "抽取20%到dataset",
+      "status": "PASS",
+      "seconds": 0.06,
+      "result": {
+        "total": 203,
+        "sampled": 40,
+        "train": 28,
+        "val": 12,
+        "train_imgs": 28,
+        "val_imgs": 12,
+        "remaining": 163
+      }
+    },
+    {
+      "tab": 3,
+      "title": "标注(自动代替labelImg)",
+      "status": "PASS",
+      "seconds": 7.38,
+      "result": {
+        "train": {
+          "labeled": 0,
+          "fallback": 28,
+          "empty": 0
+        },
+        "train_txt": 28,
+        "val": {
+          "labeled": 0,
+          "fallback": 12,
+          "empty": 0
+        },
+        "val_txt": 12
+      }
+    },
+    {
+      "tab": 4,
+      "title": "第一次训练",
+      "status": "PASS",
+      "seconds": 52.93,
+      "result": {
+        "save_dir": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n",
+        "weights": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n\\weights\\best.pt"
+      }
+    },
+    {
+      "tab": 5,
+      "title": "预测剩余80%",
+      "status": "PASS",
+      "seconds": 6.67,
+      "result": {
+        "copied_txt": 0,
+        "refill": {
+          "labeled": 0,
+          "fallback": 163,
+          "empty": 0
+        },
+        "fallback_txt": 0,
+        "rest_labels": 163
+      }
+    },
+    {
+      "tab": 6,
+      "title": "最终划分70/20/10",
+      "status": "PASS",
+      "seconds": 0.59,
+      "result": {
+        "total": 163,
+        "train": 114,
+        "val": 32,
+        "test": 17,
+        "missing": 0
+      }
+    },
+    {
+      "tab": 7,
+      "title": "第二次训练(final_dataset)",
+      "status": "PASS",
+      "seconds": 13.62,
+      "result": {
+        "save_dir": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n-2",
+        "weights": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n-2\\weights\\best.pt"
+      }
+    }
+  ],
+  "all_pass": true
+}
