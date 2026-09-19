@@ -3,7 +3,7 @@ feature: ui-dual-theme-layout
 status: delivered
 updated: 2026-09-18
 branch: mimo/takeover
-commits: 35050dc..e1cd234
+commits: 35050dc..5c23baa  # release tag v3.2
 ---
 
 # UI 双主题 + 布局打磨
