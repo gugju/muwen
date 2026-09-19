@@ -24,6 +24,7 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import tool_core as core
 import ui_charts
+import ui_dpi
 import ui_theme
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -418,10 +419,15 @@ class JobRunner:
 
 class App(tk.Tk):
     def __init__(self):
+        # DPI 感知须在窗口创建前；此处 best-effort，main() 里会更早再调一次
+        self._dpi_scale = ui_dpi.enable_windows_dpi_awareness()
         super().__init__()
+        self._tk_scaling = ui_dpi.apply_tk_scaling(self, self._dpi_scale)
         self.title(APP_TITLE)
-        self.geometry("1040x800")
-        self.minsize(960, 720)
+        geo = ui_dpi.scaled_geometry(1040, 800, self._dpi_scale)
+        self.geometry(geo)
+        self.minsize(int(960 * min(self._dpi_scale, 1.25)),
+                     int(720 * min(self._dpi_scale, 1.25)))
 
         self.cfg = Config()
         self.runner = JobRunner(self, on_line=self._on_job_line,
@@ -449,6 +455,8 @@ class App(tk.Tk):
         self._report_env()
         ui_theme.try_dark_titlebar(self, ui_theme.is_dark_palette(self.theme_mode))
         self.refresh_workflow_steps()
+        self.log(f"显示 DPI 缩放: {self._dpi_scale:.2f}x  "
+                 f"Tk scaling={self._tk_scaling:.2f}（字体{ui_theme.UI_FONT[1]}pt）")
 
     # ---------------- 主题 ---------------- #
 
@@ -1982,6 +1990,8 @@ class App(tk.Tk):
 
 
 def main():
+    # 必须在 Tk 窗口创建前声明 DPI 感知，否则高分屏位图拉伸导致字体发糊
+    ui_dpi.enable_windows_dpi_awareness()
     app = App()
     app.mainloop()
 

@@ -7,10 +7,10 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-UI_FONT = ("Microsoft YaHei UI", 9)
-UI_FONT_TITLE = ("Microsoft YaHei UI", 12, "bold")
-UI_FONT_BADGE = ("Microsoft YaHei UI", 8)
-MONO_FONT = ("Consolas", 9)
+UI_FONT = ("Microsoft YaHei UI", 10)
+UI_FONT_TITLE = ("Microsoft YaHei UI", 13, "bold")
+UI_FONT_BADGE = ("Microsoft YaHei UI", 9)
+MONO_FONT = ("Consolas", 10)
 
 THEME_ORDER = ("dark", "light", "midnight", "paper", "contrast")
 
