@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序
 ================================
-版本: 3.1 (2026-08-26) —— 高级参数悬停介绍
+版本: 3.2 (2026-09-18) — 双主题(深/浅) + 顶栏/按钮/日志布局打磨
 运行方式: 用带 ultralytics 的 python 环境执行（推荐双击 启动工具.bat）
 
 七个页签对应完整工作流:
@@ -23,9 +23,12 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import tool_core as core
+import ui_theme
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+APP_TITLE = "YOLO 数据集工具箱"
+APP_VERSION = "v3.2"
 
 DEFAULT_CONFIG = {
     "version": 2,
@@ -35,6 +38,7 @@ DEFAULT_CONFIG = {
     "project_root": "",
     "recent_projects": [],
     "classes_text": "gangzhu",
+    "ui": {"theme": "dark"},
     "tab1": {"video_dir": "", "fps": 5.0,
              "dedup_on": False, "dedup_threshold": 90},
     "tab2": {"sample_ratio": 0.2, "inner_train_ratio": 0.7},
@@ -369,9 +373,9 @@ class JobRunner:
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("YOLO 数据集工具箱")
-        self.geometry("900x720")
-        self.minsize(860, 660)
+        self.title(APP_TITLE)
+        self.geometry("980x780")
+        self.minsize(900, 700)
 
         self.cfg = Config()
         self.runner = JobRunner(self, on_line=self._on_job_line,
@@ -384,6 +388,9 @@ class App(tk.Tk):
         self._on_done_hook = None
         self._train_batch = None         # 多模型对比: [{model, save_dir, elapsed}]
         self._batch_running = False
+        self.theme_mode = ui_theme.normalize_mode(
+            (self.cfg.get("ui") or {}).get("theme", "dark"))
+        self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
 
         self._build_ui()
         self._load_config_to_widgets()
@@ -392,6 +399,62 @@ class App(tk.Tk):
         self.log("欢迎使用 YOLO 数据集工具箱。请先在顶部选择项目根目录。")
         self.log("流程建议按页签顺序: 抽帧→抽取20%→标注→训练→预测→微调划分→二次训练")
         self._report_env()
+        ui_theme.try_dark_titlebar(self, self.theme_mode == "dark")
+
+    # ---------------- 主题 ---------------- #
+
+    def get_ui_cfg(self):
+        ui = self.cfg.setdefault("ui", {})
+        if not isinstance(ui, dict):
+            ui = {"theme": "dark"}
+            self.cfg["ui"] = ui
+        return ui
+
+    def apply_theme(self, mode=None):
+        """应用主题并刷新所有界面明文配色（无需重启）。"""
+        self.theme_mode = ui_theme.normalize_mode(mode or self.theme_mode)
+        self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
+        self.get_ui_cfg()["theme"] = self.theme_mode
+        self.cfg.save()
+
+        if getattr(self, "header_frame", None):
+            self.header_frame.configure(style="Header.TFrame")
+        if getattr(self, "title_label", None):
+            self.title_label.configure(style="Header.TLabel", text=APP_TITLE)
+        if getattr(self, "badge_label", None):
+            self.badge_label.configure(style="Badge.TLabel", text=APP_VERSION)
+        if getattr(self, "btn_theme", None):
+            self.btn_theme.configure(
+                style="TButton",
+                text=f"主题: {ui_theme.theme_toggle_text(self.theme_mode)}")
+        if getattr(self, "status_label", None):
+            self.status_label.configure(style="Status.TLabel")
+        if getattr(self, "logbox", None):
+            ui_theme.style_logbox(self.logbox, self.pal)
+            self.logbox.configure(state=tk.NORMAL)
+            self.logbox.tag_configure("err", foreground=self.pal["log_err"])
+            self.logbox.tag_configure("ok", foreground=self.pal["accent"])
+            self.logbox.configure(state=tk.DISABLED)
+        if getattr(self, "top_bar", None):
+            try:
+                for w in self.top_bar.winfo_children():
+                    if isinstance(w, ttk.Label) and not str(w.cget("style")):
+                        w.configure(style="Header.Muted.TLabel")
+            except tk.TclError:
+                pass
+        ui_theme.try_dark_titlebar(self, self.theme_mode == "dark")
+        self.log(f"已切换到{self.pal['label']}主题")
+
+    def toggle_theme(self):
+        self.apply_theme(self.pal.get("toggle_to", "light"))
+
+    def _make_btn(self, parent, text, command=None, kind="secondary", **kw):
+        style = {
+            "primary": "Accent.TButton",
+            "danger": "Danger.TButton",
+            "secondary": "TButton",
+        }.get(kind, "TButton")
+        return ttk.Button(parent, text=text, command=command, style=style, **kw)
 
     def _report_env(self):
         """启动时展示环境探测结果，缺失时给出明确指引"""
@@ -416,7 +479,8 @@ class App(tk.Tk):
         self.logbox.insert(tk.END, str(msg) + "\n")
         if error:
             self.logbox.tag_add("err", "end-2l", "end-1l")
-            self.logbox.tag_configure("err", foreground="#c0392b")
+            self.logbox.tag_configure(
+                "err", foreground=self.pal.get("log_err", "#c0392b"))
         self.logbox.see(tk.END)
         self.logbox.configure(state=tk.DISABLED)
 
@@ -559,17 +623,32 @@ class App(tk.Tk):
     # ---------------- UI 构建 ---------------- #
 
     def _build_ui(self):
-        top = ttk.Frame(self, padding=6)
+        self.header_frame = ttk.Frame(self, style="Header.TFrame", padding=(10, 8))
+        self.header_frame.pack(side=tk.TOP, fill=tk.X)
+
+        title_row = ttk.Frame(self.header_frame, style="Header.TFrame")
+        title_row.pack(fill=tk.X)
+        self.title_label = ttk.Label(title_row, text=APP_TITLE, style="Header.TLabel")
+        self.title_label.pack(side=tk.LEFT)
+        self.badge_label = ttk.Label(title_row, text=APP_VERSION, style="Badge.TLabel")
+        self.badge_label.pack(side=tk.LEFT, padx=(8, 0))
+        self.btn_theme = ttk.Button(
+            title_row,
+            text=f"主题: {ui_theme.theme_toggle_text(self.theme_mode)}",
+            command=self.toggle_theme)
+        self.btn_theme.pack(side=tk.RIGHT)
+
+        top = ttk.Frame(self.header_frame, style="Header.TFrame", padding=(0, 8, 0, 2))
         top.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(top, text="项目根目录:").pack(side=tk.LEFT)
+        ttk.Label(top, text="项目根目录", style="Header.Muted.TLabel").pack(side=tk.LEFT)
         self.var_root = tk.StringVar()
-        self.cb_root = ttk.Combobox(top, textvariable=self.var_root, width=60)
-        self.cb_root.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+        self.cb_root = ttk.Combobox(top, textvariable=self.var_root, width=58)
+        self.cb_root.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8)
         ttk.Button(top, text="浏览…", command=self.browse_root).pack(side=tk.LEFT)
         self.var_root.trace_add("write", lambda *a: self._on_root_changed())
 
         nb = ttk.Notebook(self)
-        nb.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=6, pady=3)
+        nb.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=8, pady=(4, 3))
         self.nb = nb
         self._build_tab1(nb)
         self._build_tab2(nb)
@@ -582,15 +661,15 @@ class App(tk.Tk):
                              yaml_kind="final_dataset")
 
         logf = ttk.LabelFrame(self, text="日志", padding=4)
-        logf.pack(side=tk.BOTTOM, fill=tk.BOTH, padx=6, pady=(0, 4))
-        self.logbox = scrolledtext.ScrolledText(logf, height=9, state=tk.DISABLED,
-                                                font=("Consolas", 9))
+        logf.pack(side=tk.BOTTOM, fill=tk.BOTH, padx=8, pady=(0, 4))
+        self.logbox = scrolledtext.ScrolledText(logf, height=9, state=tk.DISABLED)
         self.logbox.pack(fill=tk.BOTH, expand=True)
+        ui_theme.style_logbox(self.logbox, self.pal)
 
         self.status_var = tk.StringVar(value="空闲")
-        ttk.Label(self, textvariable=self.status_var, anchor="w",
-                  relief=tk.SUNKEN, padding=(6, 2)).pack(
-            side=tk.BOTTOM, fill=tk.X)
+        self.status_label = ttk.Label(
+            self, textvariable=self.status_var, anchor="w", style="Status.TLabel")
+        self.status_label.pack(side=tk.BOTTOM, fill=tk.X, padx=0, pady=0)
 
     def _path_row(self, parent, label, var):
         row = ttk.Frame(parent)
@@ -641,18 +720,18 @@ class App(tk.Tk):
 
         bf = ttk.Frame(f, padding=(0, 8))
         bf.pack(fill=tk.X)
-        self.btn_extract = ttk.Button(bf, text="开始抽帧 ▶",
+        self.btn_extract = self._make_btn(bf, "开始抽帧 ▶", kind="primary",
                                       command=self.on_extract)
         self.btn_extract.pack(side=tk.LEFT)
         self.start_buttons.append(self.btn_extract)
-        self.btn_stop_extract = ttk.Button(bf, text="■ 停止", state=tk.DISABLED,
+        self.btn_stop_extract = self._make_btn(bf, "■ 停止", kind="danger", state=tk.DISABLED,
                                            command=self.runner.stop)
         self.btn_stop_extract.pack(side=tk.LEFT, padx=6)
         self.stop_buttons["extract"] = self.btn_stop_extract
 
         tip = ("说明：支持 mp4/avi/mov/mkv/flv/wmv；输出到 <项目根>/images_all，"
                "命名 <视频名>_00001.jpg。\n剩余的图片将留在 images_all 供步骤⑤预测。")
-        ttk.Label(f, text=tip, foreground="#666", wraplength=800,
+        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
                   justify=tk.LEFT).pack(anchor=tk.W, pady=6)
 
     def on_extract(self):
@@ -716,13 +795,13 @@ class App(tk.Tk):
 
         bf = ttk.Frame(f, padding=(0, 4))
         bf.pack(fill=tk.X)
-        self.btn_move20 = ttk.Button(bf, text="执行抽取 ▶",
+        self.btn_move20 = self._make_btn(bf, "执行抽取 ▶", kind="primary",
                                      command=self.on_move20)
         self.btn_move20.pack(side=tk.LEFT)
         self.start_buttons.append(self.btn_move20)
 
         self.var_preview2 = tk.StringVar(value="（完成抽帧后自动显示预计抽取数量）")
-        ttk.Label(f, textvariable=self.var_preview2, foreground="#06c",
+        ttk.Label(f, textvariable=self.var_preview2, style="Info.TLabel",
                   wraplength=800, justify=tk.LEFT).pack(anchor=tk.W, pady=2)
         self.var_sample.trace_add("write", lambda *a: self._update_preview2())
         self.var_inner.trace_add("write", lambda *a: self._update_preview2())
@@ -730,7 +809,7 @@ class App(tk.Tk):
         tip = ("说明：从 <项目根>/images_all 随机移动抽取比例的图片到 "
                "<项目根>/dataset/images/{train,val}，并创建 labels 文件夹与 classes.txt。\n"
                "重复执行会被拒绝（防止两批混合）；如需重来请先清空 dataset 文件夹。")
-        ttk.Label(f, text=tip, foreground="#666", wraplength=800,
+        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
                   justify=tk.LEFT).pack(anchor=tk.W, pady=6)
 
     def on_move20(self):
@@ -808,18 +887,18 @@ class App(tk.Tk):
 
         bf = ttk.LabelFrame(f, text="打开标注", padding=8)
         bf.pack(fill=tk.X, pady=8)
-        self.btn_lbl_train = ttk.Button(bf, text="打开 train 标注 ▶",
+        self.btn_lbl_train = self._make_btn(bf, "打开 train 标注 ▶", kind="primary",
                                         command=lambda: self.on_labelimg("train"))
         self.btn_lbl_train.pack(side=tk.LEFT, padx=(0, 8))
         self.start_buttons.append(self.btn_lbl_train)
-        self.btn_lbl_val = ttk.Button(bf, text="打开 val 标注 ▶",
+        self.btn_lbl_val = self._make_btn(bf, "打开 val 标注 ▶", kind="primary",
                                       command=lambda: self.on_labelimg("val"))
         self.btn_lbl_val.pack(side=tk.LEFT)
         self.start_buttons.append(self.btn_lbl_val)
 
         tip = ("说明：labelImg 会自动加载对应图片目录和 classes.txt，标签保存在同级 labels 目录。\n"
                "标注完成后进入步骤④第一次训练。")
-        ttk.Label(f, text=tip, foreground="#666", wraplength=800,
+        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
                   justify=tk.LEFT).pack(anchor=tk.W, pady=6)
 
     def _resolve_labelimg(self):
@@ -905,7 +984,7 @@ class App(tk.Tk):
         ttk.Entry(row_custom, textvariable=var_custom, width=30).pack(
             side=tk.LEFT, padx=4)
         ttk.Label(row_custom, text="(逗号分隔，可填本地路径,如 D:/xx/best.pt)",
-                  foreground="#666").pack(side=tk.LEFT)
+                  style="Muted.TLabel").pack(side=tk.LEFT)
 
         grid = ttk.Frame(lf)
         grid.pack(fill=tk.X, pady=4)
@@ -959,11 +1038,11 @@ class App(tk.Tk):
             ttk.Label(row, text=label, width=16).pack(side=tk.LEFT)
             ttk.Entry(row, textvariable=var, width=12).pack(side=tk.LEFT)
             # ❓ 悬停查看详细说明 (v3.1)
-            q = ttk.Label(row, text="❓", foreground="#08c",
+            q = ttk.Label(row, text="❓", style="Info.TLabel",
                           cursor="question_arrow")
             q.pack(side=tk.LEFT, padx=(4, 0))
             Tooltip(q, ADV_DESCRIPTIONS.get(key, ""))
-            ttk.Label(row, text=tip, foreground="#666").pack(
+            ttk.Label(row, text=tip, style="Muted.TLabel").pack(
                 side=tk.LEFT, padx=4)
             row.pack(fill=tk.X, pady=1)
             return var
@@ -991,14 +1070,14 @@ class App(tk.Tk):
         yrow.pack(fill=tk.X, pady=2)
         ttk.Label(yrow, text="数据集配置:").pack(side=tk.LEFT)
         var_yaml = tk.StringVar(value="")
-        ttk.Label(yrow, textvariable=var_yaml, foreground="#06c",
+        ttk.Label(yrow, textvariable=var_yaml, style="Info.TLabel",
                   wraplength=650).pack(side=tk.LEFT, padx=4)
 
         bf = ttk.Frame(f, padding=(0, 8))
         bf.pack(fill=tk.X)
-        btn_start = ttk.Button(bf, text="开始训练 ▶")
+        btn_start = self._make_btn(bf, "开始训练 ▶", kind="primary")
         btn_start.pack(side=tk.LEFT)
-        btn_stop = ttk.Button(bf, text="■ 停止训练", state=tk.DISABLED)
+        btn_stop = self._make_btn(bf, "■ 停止训练", kind="danger", state=tk.DISABLED)
         btn_stop.pack(side=tk.LEFT, padx=6)
         btn_open = ttk.Button(bf, text="打开结果文件夹",
                               command=lambda: self.open_result_dir())
@@ -1262,11 +1341,11 @@ class App(tk.Tk):
 
         bf = ttk.Frame(f, padding=(0, 8))
         bf.pack(fill=tk.X)
-        self.btn_predict = ttk.Button(bf, text="开始预测 ▶",
+        self.btn_predict = self._make_btn(bf, "开始预测 ▶", kind="primary",
                                       command=self.on_predict)
         self.btn_predict.pack(side=tk.LEFT)
         self.start_buttons.append(self.btn_predict)
-        self.btn_stop_pred = ttk.Button(bf, text="■ 停止", state=tk.DISABLED,
+        self.btn_stop_pred = self._make_btn(bf, "■ 停止", kind="danger", state=tk.DISABLED,
                                         command=self.runner.stop)
         self.btn_stop_pred.pack(side=tk.LEFT, padx=6)
         self.stop_buttons["predict"] = self.btn_stop_pred
@@ -1276,7 +1355,7 @@ class App(tk.Tk):
         tip = ("说明：对 <项目根>/images_all 里剩余的图片预测，框坐标 txt 自动复制到 "
                "<项目根>/rest_labels/。\n之后进入步骤⑥用 labelImg 微调这些标签。"
                "注意：没检出目标的图片不会有 txt，最终划分时将被跳过。")
-        ttk.Label(f, text=tip, foreground="#666", wraplength=800,
+        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
                   justify=tk.LEFT).pack(anchor=tk.W, pady=6)
 
     def refresh_best_pt(self):
@@ -1351,12 +1430,12 @@ class App(tk.Tk):
         parent.add(f, text="⑥ 微调+最终划分")
         lf = ttk.LabelFrame(f, text="第1步: 用 labelImg 微调预测标签", padding=8)
         lf.pack(fill=tk.X)
-        self.btn_lbl_rest = ttk.Button(lf, text="打开 rest 标注 ▶",
+        self.btn_lbl_rest = self._make_btn(lf, "打开 rest 标注 ▶", kind="primary",
                                        command=self.on_labelimg_rest)
         self.btn_lbl_rest.pack(side=tk.LEFT)
         self.start_buttons.append(self.btn_lbl_rest)
         ttk.Label(lf, text="（加载 images_all 图片 + rest_labels 标签）",
-                  foreground="#666").pack(side=tk.LEFT, padx=6)
+                  style="Muted.TLabel").pack(side=tk.LEFT, padx=6)
 
         lf2 = ttk.LabelFrame(f, text="第2步: 最终划分（复制模式，原件不动）", padding=8)
         lf2.pack(fill=tk.X, pady=8)
@@ -1378,17 +1457,17 @@ class App(tk.Tk):
         ttk.Checkbutton(bg_row, text="无检出图片当背景图纳入（生成空标签）",
                         variable=self.var_empty_bg).pack(side=tk.LEFT)
         ttk.Label(bg_row, text="⚠ 风险: 若图中实际有目标但漏检，会被教成背景",
-                  foreground="#c0392b").pack(side=tk.LEFT, padx=6)
+                  style="Warn.TLabel").pack(side=tk.LEFT, padx=6)
 
         self.var_preview6 = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.var_preview6, foreground="#06c",
+        ttk.Label(f, textvariable=self.var_preview6, style="Info.TLabel",
                   wraplength=800, justify=tk.LEFT).pack(anchor=tk.W, pady=2)
         self.var_rtrain.trace_add("write", lambda *a: self._update_preview6())
         self.var_rval.trace_add("write", lambda *a: self._update_preview6())
 
         bf = ttk.Frame(f, padding=(0, 4))
         bf.pack(fill=tk.X)
-        self.btn_split = ttk.Button(bf, text="执行最终划分 ▶",
+        self.btn_split = self._make_btn(bf, "执行最终划分 ▶", kind="primary",
                                     command=self.on_final_split)
         self.btn_split.pack(side=tk.LEFT)
         self.start_buttons.append(self.btn_split)
@@ -1399,7 +1478,7 @@ class App(tk.Tk):
                "<项目根>/final_dataset/{images,labels}/{train,val,test}。\n"
                "无标签的图片将被跳过并列出清单；比例之和必须 ≤ 100%。"
                "完成后进入步骤⑦二次训练。")
-        ttk.Label(f, text=tip, foreground="#666", wraplength=800,
+        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
                   justify=tk.LEFT).pack(anchor=tk.W, pady=6)
 
     def on_labelimg_rest(self):
