@@ -50,7 +50,8 @@ DEFAULT_CONFIG = {
                      "fliplr": "", "degrees": "", "cos_lr": True,
                      "device": "", "seed": ""}},
     "tab5": {"conf": 0.25},
-    "tab6": {"r_train": 0.7, "r_val": 0.2, "empty_bg": False},
+    "tab6": {"r_train": 0.7, "r_val": 0.2, "empty_bg": False,
+             "empty_warn_ratio": 0.3},
     "tab7": {"models": ["yolov8n.pt"], "epochs": 300, "imgsz": 224, "batch": 32,
              "patience": 50, "copy_paste": 0.3, "workers": 2, "cache_ram": False,
              "adv_show": False,
@@ -389,6 +390,7 @@ class App(tk.Tk):
         self._on_done_hook = None
         self._train_batch = None         # 多模型对比: [{model, save_dir, elapsed}]
         self._batch_running = False
+        self._last_label_stats = None    # 步骤⑤ 质量报告缓存
         self.theme_mode = ui_theme.normalize_mode(self.get_ui_cfg().get("theme", "dark"))
         self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
 
@@ -519,9 +521,15 @@ class App(tk.Tk):
                 "adv_show": bool(v["adv_show"].get()),
                 "adv": adv})
         c["tab5"].update({"conf": float(self.var_conf.get())})
+        try:
+            ewr = float(self.var_empty_warn.get())
+        except (ValueError, tk.TclError):
+            ewr = 0.3
+        ewr = min(0.95, max(0.05, ewr))
         c["tab6"].update({"r_train": float(self.var_rtrain.get()),
                           "r_val": float(self.var_rval.get()),
-                          "empty_bg": bool(self.var_empty_bg.get())})
+                          "empty_bg": bool(self.var_empty_bg.get()),
+                          "empty_warn_ratio": ewr})
         # 最近项目历史（去重置顶，最多5个）
         root = c["project_root"]
         recents = c.setdefault("recent_projects", [])
@@ -571,6 +579,13 @@ class App(tk.Tk):
         self.var_rtrain.set(t6["r_train"])
         self.var_rval.set(t6["r_val"])
         self.var_empty_bg.set(bool(t6.get("empty_bg", False)))
+        try:
+            ewr = float(t6.get("empty_warn_ratio", 0.3))
+        except (TypeError, ValueError):
+            ewr = 0.3
+        if not (0.05 <= ewr <= 0.95):
+            ewr = 0.3
+        self.var_empty_warn.set(ewr)
         self._update_preview2()
         self._update_preview6()
 
@@ -1518,6 +1533,37 @@ class App(tk.Tk):
         dst = os.path.join(root, "rest_labels")
         n = core.post_predict_copy(src_labels, dst)
         self.log(f"✔ 已复制 {n} 个预测txt → {dst}")
+        self._report_label_quality(root)
+
+    def _report_label_quality(self, root):
+        """步骤⑤ 预测质量报告：统计 images_all + rest_labels"""
+        imgs = os.path.join(root, "images_all")
+        lbls = os.path.join(root, "rest_labels")
+        try:
+            stats = core.analyze_label_quality(imgs, lbls)
+        except Exception as e:
+            self.log(f"[警告] 标签质量统计失败: {e}", error=True)
+            return None
+        self._last_label_stats = stats
+        ratio = stats["empty_ratio"]
+        self.log("—— 预测标签质量报告 ——")
+        self.log(
+            f"剩余图片 {stats['n_images']} ｜ 有框 {stats['n_with_box']} ｜ "
+            f"空标签 {stats['n_empty_label']} ｜ 缺标签 {stats['n_missing_label']} ｜ "
+            f"框总数 {stats['n_boxes']}")
+        self.log(
+            f"空/缺比例: {ratio*100:.1f}% ｜ 有框图平均框数: {stats['avg_boxes']:.2f}")
+        if stats["n_images"] == 0:
+            self.log("[警告] images_all 无图片，无法评估标签质量", error=True)
+        elif ratio >= 0.5:
+            self.log(
+                "[警告] 超过一半图片无有效框，建议降低 conf 重预测或用 labelImg 人工补标后再划分",
+                error=True)
+        elif ratio >= 0.25:
+            self.log("[提示] 无有效框比例偏高，划分前建议抽查 rest_labels")
+        else:
+            self.log("[提示] 标签覆盖尚可；仍建议抽检后再进入步骤⑥")
+        return stats
 
     # ---------- 页签⑥ 微调+最终划分 ---------- #
 
@@ -1554,6 +1600,16 @@ class App(tk.Tk):
                         variable=self.var_empty_bg).pack(side=tk.LEFT)
         ttk.Label(bg_row, text="⚠ 风险: 若图中实际有目标但漏检，会被教成背景",
                   style="Warn.TLabel").pack(side=tk.LEFT, padx=6)
+
+        ew_row = ttk.Frame(lf2)
+        ew_row.pack(fill=tk.X, pady=2)
+        ttk.Label(ew_row, text="空/缺标签警告阈值:").pack(side=tk.LEFT)
+        self.var_empty_warn = tk.DoubleVar(value=0.3)
+        ttk.Spinbox(ew_row, from_=0.05, to=0.95, increment=0.05, width=6,
+                    textvariable=self.var_empty_warn).pack(side=tk.LEFT, padx=4)
+        ttk.Label(ew_row,
+                  text="(空+缺标签比例 ≥ 此值时，划分前二次确认)",
+                  style="Muted.TLabel").pack(side=tk.LEFT, padx=6)
 
         self.var_preview6 = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.var_preview6, style="Info.TLabel",
@@ -1614,6 +1670,44 @@ class App(tk.Tk):
             messagebox.showerror("错误", f"没有『图片+标签』配对:\n{imgs}\n\n"
                                          "请先完成步骤⑤预测得到 rest_labels")
             return
+        # —— 标注质量防呆：划分前重算 stats ——
+        empty_bg = bool(self.var_empty_bg.get())
+        try:
+            warn_ratio = float(self.var_empty_warn.get())
+        except (ValueError, tk.TclError):
+            warn_ratio = 0.3
+        warn_ratio = min(0.95, max(0.05, warn_ratio))
+        try:
+            q = core.analyze_label_quality(imgs, lbls)
+        except Exception as e:
+            q = None
+            self.log(f"[警告] 划分前质量统计失败: {e}", error=True)
+        if q:
+            self._last_label_stats = q
+            self.log(
+                f"划分前质量: 图 {q['n_images']} 有框 {q['n_with_box']} "
+                f"空 {q['n_empty_label']} 缺 {q['n_missing_label']} "
+                f"比例 {q['empty_ratio']*100:.1f}% (阈值 {warn_ratio*100:.0f}%)")
+            if q["n_images"] > 0 and q["n_with_box"] == 0 and not empty_bg:
+                messagebox.showerror(
+                    "无法划分",
+                    f"没有任何带有效框的标签（有框=0，空+缺={q['n_empty_label']+q['n_missing_label']}）。\n"
+                    f"请先步骤⑤预测/步骤⑥微调补齐标签；\n"
+                    f"若确需全背景数据集，请勾选『无检出图片当背景图纳入』。")
+                self.log("✘ 已拒绝划分：无有效框且未勾选 empty_bg", error=True)
+                return
+            if q["n_images"] > 0 and q["empty_ratio"] >= warn_ratio:
+                if not messagebox.askokcancel(
+                        "标签质量警告",
+                        f"空+缺标签比例 {q['empty_ratio']*100:.1f}% "
+                        f"≥ 阈值 {warn_ratio*100:.0f}%\n\n"
+                        f"图片 {q['n_images']} ｜ 有框 {q['n_with_box']} ｜ "
+                        f"空标签 {q['n_empty_label']} ｜ 缺标签 {q['n_missing_label']}\n\n"
+                        f"继续划分可能把大量漏检图当作背景/跳过，污染训练集。\n"
+                        f"取消 = 返回预测/微调；确定 = 仍要划分\n"
+                        f"（empty_bg={'开' if empty_bg else '关'}）"):
+                    self.log("✘ 用户取消划分：标签质量未达阈值")
+                    return
         total = len(pairs)
         tr = int(total * rt)
         va = int(total * rv)
@@ -1628,7 +1722,6 @@ class App(tk.Tk):
         self.save_config_from_widgets()
         self.status_var.set("正在最终划分…")
         self.set_busy(True)
-        empty_bg = bool(self.var_empty_bg.get())
         self.log(f"▶ 最终划分: {imgs} + {lbls} → {out} ({rt:g}/{rv:g}/余)"
                  + ("，无检出图当背景纳入" if empty_bg else ""))
 

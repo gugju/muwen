@@ -630,6 +630,53 @@ def read_results_summary(save_dir):
         return None
 
 
+def analyze_label_quality(images_dir, labels_dir):
+    """
+    半自动标注质量统计（步骤⑤回填后 / 步骤⑥划分前）。
+    返回 dict: n_images, n_with_box, n_empty_label, n_missing_label,
+              n_boxes, empty_ratio, avg_boxes
+    有效框行: 非空、非注释，且空白分段 >= 5 (cls cx cy w h)。
+    """
+    imgs = list_images(images_dir)
+    n_images = len(imgs)
+    n_with_box = n_empty_label = n_missing_label = n_boxes = 0
+    for name in imgs:
+        stem = os.path.splitext(name)[0]
+        lbl = os.path.join(labels_dir, stem + ".txt")
+        if not os.path.isfile(lbl):
+            n_missing_label += 1
+            continue
+        boxes = 0
+        try:
+            with open(lbl, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    s = line.strip()
+                    if not s or s.startswith("#"):
+                        continue
+                    if len(s.split()) >= 5:
+                        boxes += 1
+        except OSError:
+            n_missing_label += 1
+            continue
+        if boxes > 0:
+            n_with_box += 1
+            n_boxes += boxes
+        else:
+            n_empty_label += 1
+    denom = n_empty_label + n_missing_label
+    empty_ratio = (denom / n_images) if n_images else 0.0
+    avg_boxes = (n_boxes / n_with_box) if n_with_box else 0.0
+    return {
+        "n_images": n_images,
+        "n_with_box": n_with_box,
+        "n_empty_label": n_empty_label,
+        "n_missing_label": n_missing_label,
+        "n_boxes": n_boxes,
+        "empty_ratio": float(empty_ratio),
+        "avg_boxes": float(avg_boxes),
+    }
+
+
 # ---------------------------------------------------------------- #
 # 命令行入口（子进程 job 分发）
 # ---------------------------------------------------------------- #
