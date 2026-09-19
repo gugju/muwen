@@ -3,7 +3,7 @@ feature: ui-polish-v33
 status: delivered
 updated: 2026-09-18
 branch: feat/ui-polish-v33
-commits: c06f89f..HEAD
+commits: c06f89f..eb12f6f
 ---
 
 # UI v3.3 — 工作流步骤指示 + 多主题 + 交互打磨
