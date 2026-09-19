@@ -6,6 +6,7 @@
 - **训练可观测性**：多模型 Canvas 对比图、`compare_summary.csv`、epoch 进度条
 - **半自动标注质量**：预测后标签质量报告；划分前空/缺标签比例防呆（`tab6.empty_warn_ratio`）
 - **UI v3.3**：7 步工作流指示条（按项目产物推断）；主题扩展为 5 套（深色/浅色/午夜蓝/纸感/高对比）Combobox 切换；Tooltip 随主题
+- **DPI + 字号**：Windows Per-Monitor DPI 感知 + Tk scaling 校正；默认字号 10/13/9/10，减轻高分屏字体发糊
 
 ## [3.2] — 2026-09-18
 
