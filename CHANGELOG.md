@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.3] — 2026-09-18
 
 ### Added
 - **训练可观测性**：多模型 Canvas 对比图、`compare_summary.csv`、epoch 进度条
