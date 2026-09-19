@@ -23,6 +23,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 import tool_core as core
+import ui_charts
 import ui_theme
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -669,6 +670,11 @@ class App(tk.Tk):
         self.status_label = ttk.Label(
             self, textvariable=self.status_var, anchor="w", style="Status.TLabel")
         self.status_label.pack(side=tk.BOTTOM, fill=tk.X, padx=0, pady=0)
+        self.progress_var = tk.DoubleVar(value=0.0)
+        self.progress = ttk.Progressbar(
+            self, variable=self.progress_var, maximum=100.0, mode="determinate")
+        self.progress.pack(side=tk.BOTTOM, fill=tk.X, padx=0, pady=0)
+        self._progress_mode = None  # ("epoch", cur, total) | ("raw", cur, total) | None
 
     def _path_row(self, parent, label, var):
         row = ttk.Frame(parent)
@@ -1273,30 +1279,120 @@ class App(tk.Tk):
         """单个模型训练收尾：记录完成状态（save_dir 已在 SAVE_DIR 行记录）"""
         pass  # 完成状态在 _on_job_exit 统一处理
 
-    def _print_training_summary(self):
-        """多模型训练结束后输出对比汇总表"""
+    def _set_progress(self, kind, cur, total, suffix=""):
+        """更新底部进度条。kind: epoch|raw|reset"""
+        if not getattr(self, "progress", None):
+            return
+        if kind == "reset" or not total:
+            self.progress_var.set(0)
+            self._progress_mode = None
+            return
+        try:
+            cur_f = float(cur)
+            total_f = float(total)
+            pct = max(0.0, min(100.0, cur_f * 100.0 / total_f)) if total_f else 0.0
+            self.progress_var.set(pct)
+            self._progress_mode = (kind, cur, total)
+            if suffix:
+                self.status_var.set(suffix)
+        except (TypeError, ValueError):
+            pass
+
+    def _collect_batch_metrics(self):
+        """把当前/最近一次多模型批次整理成对比行。"""
         batch = self._train_batch or []
+        rows = []
+        for item in batch:
+            m = item.get("model", "")
+            ok = bool(item.get("ok")) and bool(item.get("save_dir"))
+            row = {
+                "model": m,
+                "ok": ok,
+                "status": "ok" if ok else "fail",
+                "map50": None,
+                "map95": None,
+                "elapsed": item.get("elapsed"),
+                "save_dir": item.get("save_dir") or "",
+            }
+            if ok:
+                r = core.read_results_summary(item["save_dir"]) or {}
+                row["map50"] = r.get("metrics/mAP50(B)")
+                row["map95"] = r.get("metrics/mAP50-95(B)")
+            rows.append(row)
+        return rows
+
+    def _write_compare_csv(self, rows):
+        """汇总写入 <root>/result/compare_summary.csv，返回路径或 None"""
+        root = ""
+        try:
+            root = (self.cfg.get("project_root") or "").strip()
+        except Exception:
+            root = ""
+        if not root or not os.path.isdir(root):
+            return None
+        out_dir = os.path.join(root, "result")
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+            path = os.path.join(out_dir, "compare_summary.csv")
+            import csv
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["model", "status", "map50", "map50_95",
+                            "elapsed_sec", "save_dir"])
+                for r in rows:
+                    w.writerow([
+                        r.get("model"), r.get("status"),
+                        r.get("map50"), r.get("map95"),
+                        r.get("elapsed"), r.get("save_dir") or "",
+                    ])
+            return path
+        except Exception as e:
+            self.log(f"[警告] 写入对比 CSV 失败: {e}", error=True)
+            return None
+
+    def _show_compare_window(self, rows):
+        """弹出 Canvas 对比窗口（使用当前主题色）。"""
+        try:
+            win = ui_charts.CompareWindow(self, rows, pal=self.pal)
+            win.transient(self)
+            win.lift()
+        except Exception as e:
+            self.log(f"[警告] 打开对比图失败: {e}", error=True)
+
+    def _print_training_summary(self):
+        """多模型训练结束后输出对比汇总表 + CSV + Canvas 对比图"""
+        rows = self._collect_batch_metrics()
         self.log("=" * 64)
         self.log("多模型训练对比汇总:")
         self.log(f"{'模型':<16}{'best mAP50':>12}{'mAP50-95':>12}{'用时':>10}")
-        for item in batch:
-            m = item["model"]
-            if not item["ok"] or not item["save_dir"]:
+        any_ok = False
+        for r in rows:
+            m = r["model"]
+            if not r["ok"]:
                 self.log(f"{m:<16}{'失败/未完成':>34}")
                 continue
-            r = core.read_results_summary(item["save_dir"])
-            if not r:
+            any_ok = True
+            mAP50, mAP95 = r.get("map50"), r.get("map95")
+            elapsed = r.get("elapsed") or 0.0
+            if mAP50 is None or mAP95 is None:
                 self.log(f"{m:<16}  (无 results.csv)")
-                continue
-            mAP50 = r.get("metrics/mAP50(B)")
-            mAP95 = r.get("metrics/mAP50-95(B)")
-            try:
-                self.log(f"{m:<16}{mAP50:>12.3f}{mAP95:>12.3f}"
-                         f"{item['elapsed']:>9.1f}s")
-            except (TypeError, ValueError):
-                self.log(f"{m:<16}  (指标读取异常)")
+            else:
+                try:
+                    self.log(f"{m:<16}{float(mAP50):>12.3f}{float(mAP95):>12.3f}"
+                             f"{float(elapsed):>9.1f}s")
+                except (TypeError, ValueError):
+                    self.log(f"{m:<16}  (指标读取异常)")
+            if r.get("save_dir"):
+                best = os.path.join(r["save_dir"], "weights", "best.pt")
+                if os.path.isfile(best):
+                    self.log(f"  └ best.pt: {best}")
+        csv_path = self._write_compare_csv(rows)
+        if csv_path:
+            self.log(f"对比 CSV: {csv_path}")
         self.log("=" * 64)
         self.log("提示: 结果目录已保存各模型 best.pt 与曲线，可点『打开结果文件夹』查看")
+        if any_ok:
+            self.after(200, lambda rs=rows: self._show_compare_window(rs))
 
     def open_result_dir(self):
         root = self.require_root()
@@ -1567,7 +1663,12 @@ class App(tk.Tk):
 
     def _on_job_line(self, line):
         if line.startswith("PROGRESS"):
-            self.status_var.set(line)
+            parts = line.split()
+            try:
+                cur, total = parts[1].split("/")
+                self._set_progress("raw", float(cur), float(total), line)
+            except (IndexError, ValueError):
+                self.status_var.set(line)
             return
         if line.startswith("SAVE_DIR:"):
             save_dir = line.split(":", 1)[1].strip()
@@ -1583,6 +1684,18 @@ class App(tk.Tk):
         if "JOB_ERROR:" in line:
             self.log(line, error=True)
             return
+        # 训练 epoch 进度：ultralytics 行形如 "  2/10     0.2G ..."
+        if self._train_batch and self.runner.desc.startswith("训练 "):
+            s = line.strip()
+            if "/" in s:
+                head = s.split()[0] if s.split() else ""
+                if "/" in head:
+                    a, _, b = head.partition("/")
+                    if a.isdigit() and b.isdigit() and int(b) > 0 and int(a) >= 0:
+                        model = self.runner.desc.split(" (")[0][len("训练 "):].strip()
+                        self._set_progress(
+                            "epoch", int(a), int(b),
+                            f"训练 {model} · epoch {a}/{b}")
         self.log(line)
 
     def _on_job_exit(self, code):
@@ -1609,6 +1722,7 @@ class App(tk.Tk):
 
         # —— 常规任务 / 批次结束 ——
         self.set_busy(False)
+        self._set_progress("reset", 0, 0)
         self.status_var.set("空闲")
         if code == 0:
             self.log("✔ 任务完成")
