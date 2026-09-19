@@ -1,14 +1,36 @@
 ---
 feature: label-quality
-status: in-progress
+status: delivered
 updated: 2026-09-18
 branch: feat/label-quality
-commits: f27f2aa..
+commits: f27f2aa..f682ef3
 ---
 
 # 半自动标注质量（预测报告 + 划分前防呆）
 
 ## Report
+
+**What was built** — 步骤⑤预测后的标签质量报告，以及步骤⑥划分前的空/缺标签防呆。
+
+`tool_core.analyze_label_quality` 统计 images + labels：有框/空 txt/缺 txt/框总数、`empty_ratio`、有框图均框数。页签⑤ 预测成功回填 `rest_labels` 后输出质量报告；`empty_ratio≥0.5` 红色警告，`≥0.25` 提示抽查。页签⑥ 新增可配置「空/缺标签警告阈值」（默认 0.3，写入 `config.tab6.empty_warn_ratio`）：划分前重算统计，超阈值 `askokcancel` 确认；`n_with_box==0` 且未勾选「无检出当背景」时直接拒绝划分。未做置信度过滤与低质量图清单（用户未选）。
+
+**Verification** — 2026-09-18：
+
+| 命令 | 结果 |
+|------|------|
+| `python -m py_compile tool_core.py yolo_tool.py` | PASS |
+| `python docs/e2e_label_quality.py` | PASS（stats 10/4/2/4 ratio0.6；空目录；decide 表；默认阈值0.3） |
+| App：`var_empty_warn` 默认 0.3 | PASS |
+| 评审 general-3 | success，criticals=0 |
+
+**Journey log**
+
+- 质量分析放在 `tool_core` 纯函数，便于无 GUI 冒烟。
+- 防呆顺序：配对检查 → 质量拒绝/确认 → 原有划分数量确认 → `run_split`。
+- 评审指出：`if not pairs` 仍会在「完全没有任何 txt」时挡住 `empty_bg=True` 全背景路径（历史行为）；本轮按 spec 不改 run_split 语义。
+- 分支叠在 `feat/train-observability` 之上，合并本分支会一并带上对比图/进度条。
+
+---
 
 ## [S1] Problem
 
@@ -37,57 +59,32 @@ commits: f27f2aa..
 
 ### 2.2 页签⑤ 预测质量报告
 
-预测任务成功结束（`_after_predict` 回填 labels 之后）调用：
-
-`stats = core.analyze_label_quality(images_all, rest_labels)`
-
-日志输出（失败/警告用 `error=True` 高亮条件）：
-
-```
-—— 预测标签质量报告 ——
-剩余图片 N ｜ 有框 A ｜ 空标签 E ｜ 缺标签 M ｜ 框总数 B
-空/缺比例: xx.x% ｜ 有框图平均框数: x.xx
-```
-
-- `empty_ratio >= 0.5`：日志 **error** 提醒「超过一半无有效框，建议降低 conf 重预测或人工补标」
-- `0.25 <= empty_ratio < 0.5`：日志普通提醒
-- 统计缓存 `self._last_label_stats`（dict）供页签⑥使用；预测失败不写入
+预测任务成功结束（`_after_predict` 回填 labels 之后）调用 `analyze_label_quality(images_all, rest_labels)` 并写日志（见 Report）。`self._last_label_stats` 缓存。
 
 ### 2.3 页签⑥ 划分前防呆
 
-点击「执行最终划分」时，在调用 `run_split` **之前**：
+点击「执行最终划分」时在 `run_split` 前重算 stats：
 
-1. `stats = analyze_label_quality(images_all, rest_labels)`（或优先用 `_last_label_stats` 若 images/labels 路径未变；本轮**总是重算**以免陈旧）
-2. 阈值：`config` → `tab6.empty_warn_ratio`，默认 **0.3**，界面 Spinbox 0.05~0.95 可调（步骤②比例设置旁或页签⑥划分区）
-3. 若 `stats["n_images"] > 0` 且 `stats["empty_ratio"] >= threshold`：
-   - `messagebox.askokcancel` 文案包含：图片数、空+缺数、比例、阈值
-   - 说明：取消=返回微调/重预测；确定=继续（仍尊重已有 empty_bg 勾选）
-   - 用户取消 → **不**调用 `run_split`，日志记录取消原因
-4. `n_with_box == 0`：**强制** error 提示并拒绝划分（无有效配对即使 empty_bg 也无意义时仍允许 empty_bg 全背景？）——约定：`n_with_box==0` 且 `empty_bg=False` 时拒绝；若 `empty_bg=True` 仍警告但允许（全背景集边缘用法）
+1. 阈值 `tab6.empty_warn_ratio`（默认 0.3，Spinbox 0.05~0.95）
+2. `empty_ratio >= threshold` → `askokcancel`，取消则不划分
+3. `n_with_box == 0` 且 `empty_bg=False` → error 拒绝；`empty_bg=True` 时警告文案后仍可走原有确认流程（受历史 `if not pairs` 限制时仍会提示无配对）
 
 ### 2.4 配置
 
-```json
-"tab6": { ..., "empty_warn_ratio": 0.3 }
-```
-
-`DEFAULT_CONFIG` 增加该字段；旧 config 由 tab dict merge 兼容；非法值回退 0.3。
+`tab6.empty_warn_ratio` 默认 0.3；旧配置 merge 兼容；非法回退 0.3。
 
 ### 2.5 不改动
 
-- 7 步语义、predict/label 子进程协议、`run_split` 复制逻辑
-- 不引入 matplotlib；报告纯文本+可选简单日志
+7 步语义、predict 协议、`run_split` 复制逻辑本体。
 
 ## [S3] Out of Scope
 
-- 置信度二次过滤、空标签自动生成策略
-- 低质量图清单 / 资源管理器打开
-- 半自动标注向导化 UI
+置信度过滤、低质量图清单、标注向导化 UI。
 
 ## Tasks
 
-- [ ] T1: `tool_core.analyze_label_quality` — acceptance: 空/缺/有框/比例计算正确（covers: S2.1）
-- [ ] T2: 页签⑤ `_after_predict` 质量报告日志 — acceptance: 预测成功后日志含统计与比例提醒（covers: S2.2; depends: T1）
-- [ ] T3: `tab6.empty_warn_ratio` 配置 + UI Spinbox — acceptance: 默认 0.3，可读写 config（covers: S2.4）
-- [ ] T4: 划分前防呆 askokcancel / 拒绝无框 — acceptance: 高比例取消则不 run_split；n_with_box=0 且无 empty_bg 被拒（covers: S2.3; depends: T1,T3）
-- [ ] T5: 冒烟与编译 — acceptance: py_compile + 单测 stats/阈值逻辑 exit 0（covers: S2; depends: T1–T4）
+- [x] T1: `tool_core.analyze_label_quality` — acceptance: 空/缺/有框/比例计算正确（covers: S2.1）
+- [x] T2: 页签⑤ `_after_predict` 质量报告日志 — acceptance: 预测成功后日志含统计与比例提醒（covers: S2.2; depends: T1）
+- [x] T3: `tab6.empty_warn_ratio` 配置 + UI Spinbox — acceptance: 默认 0.3，可读写 config（covers: S2.4）
+- [x] T4: 划分前防呆 askokcancel / 拒绝无框 — acceptance: 高比例取消则不 run_split；n_with_box=0 且无 empty_bg 被拒（covers: S2.3; depends: T1,T3）
+- [x] T5: 冒烟与编译 — acceptance: py_compile + 单测 stats/阈值逻辑 exit 0（covers: S2; depends: T1–T4）

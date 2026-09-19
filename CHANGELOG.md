@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **训练可观测性**（`feat/train-observability`）：多模型 Canvas 对比图、`compare_summary.csv`、epoch 进度条
+- **半自动标注质量**（`feat/label-quality`）：预测后标签质量报告；划分前空/缺标签比例防呆（`tab6.empty_warn_ratio`）
+
 ## [3.2] — 2026-09-18
 
 UI 版本更新（功能工作流不变）。
