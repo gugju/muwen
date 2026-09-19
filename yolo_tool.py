@@ -1325,9 +1325,10 @@ class App(tk.Tk):
         """汇总写入 <root>/result/compare_summary.csv，返回路径或 None"""
         root = ""
         try:
-            root = (self.cfg.get("project_root") or "").strip()
+            root = (self.var_root.get() or "").strip() or \
+                   (self.cfg.get("project_root") or "").strip()
         except Exception:
-            root = ""
+            root = (self.cfg.get("project_root") or "").strip()
         if not root or not os.path.isdir(root):
             return None
         out_dir = os.path.join(root, "result")
@@ -1718,6 +1719,7 @@ class App(tk.Tk):
                 total = len(self._train_batch)
                 self.status_var.set(f"训练中 {nxt} ({pos}/{total})")
                 self.log(f"队列中下一个: {nxt} ({pos}/{total})")
+                self._set_progress("reset", 0, 0)
                 return   # 队列继续，按钮保持禁用
 
         # —— 常规任务 / 批次结束 ——

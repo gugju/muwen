@@ -7,6 +7,14 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+try:
+    import ui_theme
+    UI_FONT = ui_theme.UI_FONT
+    MONO_FONT = ui_theme.MONO_FONT
+except Exception:
+    UI_FONT = ("Microsoft YaHei UI", 9)
+    MONO_FONT = ("Consolas", 9)
+
 
 class MetricBarChart(tk.Canvas):
     """单指标横向条形图：模型名 + 数值标注；主题色由 palette 注入。"""
@@ -64,11 +72,11 @@ class MetricBarChart(tk.Canvas):
         self.configure(background=bg)
 
         self.create_text(8, 12, anchor="w", text=self.title or self.metric_label,
-                         fill=fg, font=("Microsoft YaHei UI", 10, "bold"))
+                         fill=fg, font=(UI_FONT[0], 10, "bold"))
 
         if not self.rows:
             self.create_text(w // 2, h // 2, text="暂无可对比数据",
-                             fill=muted, font=("Microsoft YaHei UI", 9))
+                             fill=muted, font=UI_FONT)
             return
 
         valid = [(r, self._metric_of(r)) for r in self.rows]
@@ -86,13 +94,12 @@ class MetricBarChart(tk.Canvas):
         for i, (row, val) in enumerate(valid):
             y = pad_top + i * row_h + row_h // 2
             name = str(row.get("model", f"#{i+1}"))[:16]
-            self.create_text(8, y, anchor="w", text=name, fill=fg,
-                             font=("Microsoft YaHei UI", 9))
+            self.create_text(8, y, anchor="w", text=name, fill=fg, font=UI_FONT)
             self.create_rectangle(pad_left, y - 7, pad_left + bar_max_w, y + 7,
                                   outline=border, fill=surface)
             if val is None:
                 self.create_text(pad_left + 8, y, anchor="w", text="失败/无数据",
-                                 fill=muted, font=("Microsoft YaHei UI", 8))
+                                 fill=muted, font=(UI_FONT[0], 8))
             else:
                 bw = int(bar_max_w * (val / max_v))
                 color = accent if row.get("ok", True) else muted
@@ -102,8 +109,7 @@ class MetricBarChart(tk.Canvas):
                 if self.metric_key == "elapsed":
                     label = f"{val:.1f}s"
                 self.create_text(pad_left + bar_max_w + 6, y, anchor="w",
-                                 text=label, fill=fg,
-                                 font=("Consolas", 9))
+                                 text=label, fill=fg, font=MONO_FONT)
 
 
 class CompareWindow(tk.Toplevel):
@@ -127,6 +133,8 @@ class CompareWindow(tk.Toplevel):
         ttk.Label(top, text="多模型训练对比（Canvas）").pack(side=tk.LEFT)
         ttk.Button(top, text="打开结果文件夹",
                    command=self._open_result).pack(side=tk.RIGHT)
+        ttk.Button(top, text="关闭",
+                   command=self.destroy).pack(side=tk.RIGHT, padx=(0, 6))
 
         charts = ttk.Frame(self, padding=(8, 0, 8, 8))
         charts.pack(fill=tk.BOTH, expand=True)
