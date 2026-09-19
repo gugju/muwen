@@ -228,16 +228,14 @@ def style_logbox(widget, pal: dict):
 
 
 def try_dark_titlebar(root: tk.Misc, dark: bool) -> None:
-    """Windows 11：尽量同步标题栏深浅色；失败则忽略。"""
-    if not dark:
-        return
+    """Windows 10/11：尽量同步标题栏深浅色；失败则忽略。"""
     try:
         import ctypes
         hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
         if not hwnd:
             return
         DWMWA_USE_IMMERSIVE_DARK_MODE = 20
-        value = ctypes.c_int(1)
+        value = ctypes.c_int(1 if dark else 0)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE,
             ctypes.byref(value), ctypes.sizeof(value))

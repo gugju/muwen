@@ -388,8 +388,7 @@ class App(tk.Tk):
         self._on_done_hook = None
         self._train_batch = None         # 多模型对比: [{model, save_dir, elapsed}]
         self._batch_running = False
-        self.theme_mode = ui_theme.normalize_mode(
-            (self.cfg.get("ui") or {}).get("theme", "dark"))
+        self.theme_mode = ui_theme.normalize_mode(self.get_ui_cfg().get("theme", "dark"))
         self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
 
         self._build_ui()
