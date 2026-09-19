@@ -98,9 +98,27 @@ def label_split_dir(img_dir: Path, lbl_dir: Path) -> dict:
     return stats
 
 
+def _rmtree_force(path: Path):
+    """Windows：清除只读后强制删除目录（上次 E2E 残留的只读视频会挡住 rmtree）。"""
+    def _on_error(func, p, exc_info):
+        try:
+            os.chmod(p, 0o666)
+            func(p)
+        except Exception:
+            pass
+    if path.exists():
+        for root, dirs, files in os.walk(path):
+            for name in dirs + files:
+                try:
+                    os.chmod(os.path.join(root, name), 0o666)
+                except Exception:
+                    pass
+        shutil.rmtree(path, onerror=_on_error)
+
+
 def main():
     if PROJECT.exists():
-        shutil.rmtree(PROJECT)
+        _rmtree_force(PROJECT)
     PROJECT.mkdir(parents=True)
 
     # copy a small video subset (stable input, avoid touching originals)

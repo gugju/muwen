@@ -56,7 +56,7 @@
       "tab": 1,
       "title": "视频抽帧",
       "status": "PASS",
-      "seconds": 3.07,
+      "seconds": 3.1,
       "result": {
         "images": 203
       }
@@ -80,7 +80,7 @@
       "tab": 3,
       "title": "标注(自动代替labelImg)",
       "status": "PASS",
-      "seconds": 7.38,
+      "seconds": 14.23,
       "result": {
         "train": {
           "labeled": 0,
@@ -100,7 +100,7 @@
       "tab": 4,
       "title": "第一次训练",
       "status": "PASS",
-      "seconds": 52.93,
+      "seconds": 30.16,
       "result": {
         "save_dir": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n",
         "weights": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n\\weights\\best.pt"
@@ -110,7 +110,7 @@
       "tab": 5,
       "title": "预测剩余80%",
       "status": "PASS",
-      "seconds": 6.67,
+      "seconds": 6.37,
       "result": {
         "copied_txt": 0,
         "refill": {
@@ -126,7 +126,7 @@
       "tab": 6,
       "title": "最终划分70/20/10",
       "status": "PASS",
-      "seconds": 0.59,
+      "seconds": 0.69,
       "result": {
         "total": 163,
         "train": 114,
@@ -139,7 +139,7 @@
       "tab": 7,
       "title": "第二次训练(final_dataset)",
       "status": "PASS",
-      "seconds": 13.62,
+      "seconds": 27.83,
       "result": {
         "save_dir": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n-2",
         "weights": "D:\\00software\\mimo\\yolo train\\e2e-runs\\proj_e2e\\result\\yolov8n-2\\weights\\best.pt"
