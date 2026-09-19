@@ -21,7 +21,9 @@ def main():
         # contrast-ish sanity: fg and bg differ
         assert pal["background"] != pal["foreground"]
         assert pal["accent"] != pal["background"]
-        assert ut.theme_toggle_text(mode) in ("切到浅色", "切到深色")
+        assert ut.theme_toggle_text(mode) in ("切到浅色简洁", "切到深色专业",
+                                             "切到午夜蓝", "切到纸感浅色",
+                                             "切到高对比")
     # required style names via apply would need a display; document keys only
     needed = ["TButton", "Accent", "Danger", "TNotebook.Tab", "Status"]
     print("palette_ok", list(ut.THEMES.keys()), "toggle_dark", ut.theme_toggle_text("dark"))

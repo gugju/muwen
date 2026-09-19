@@ -3,8 +3,9 @@
 ## [Unreleased]
 
 ### Added
-- **训练可观测性**（`feat/train-observability`）：多模型 Canvas 对比图、`compare_summary.csv`、epoch 进度条
-- **半自动标注质量**（`feat/label-quality`）：预测后标签质量报告；划分前空/缺标签比例防呆（`tab6.empty_warn_ratio`）
+- **训练可观测性**：多模型 Canvas 对比图、`compare_summary.csv`、epoch 进度条
+- **半自动标注质量**：预测后标签质量报告；划分前空/缺标签比例防呆（`tab6.empty_warn_ratio`）
+- **UI v3.3**：7 步工作流指示条（按项目产物推断）；主题扩展为 5 套（深色/浅色/午夜蓝/纸感/高对比）Combobox 切换；Tooltip 随主题
 
 ## [3.2] — 2026-09-18
 

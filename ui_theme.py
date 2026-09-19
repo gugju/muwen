@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""YOLO 数据集工具箱 — 双主题 ttk 视觉层（不改业务逻辑）。"""
+"""YOLO 数据集工具箱 — 多主题 ttk 视觉层（不改业务逻辑）。"""
 
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ UI_FONT_TITLE = ("Microsoft YaHei UI", 12, "bold")
 UI_FONT_BADGE = ("Microsoft YaHei UI", 8)
 MONO_FONT = ("Consolas", 9)
 
+THEME_ORDER = ("dark", "light", "midnight", "paper", "contrast")
+
 THEMES = {
     "dark": {
         "name": "dark",
-        "label": "深色",
-        "toggle_to": "light",
-        "toggle_text": "切到浅色",
+        "label": "深色专业",
         "background": "#0F172A",
         "surface": "#1B2336",
         "elevated": "#1E293B",
@@ -44,12 +44,15 @@ THEMES = {
         "header_bg": "#0B1220",
         "badge_bg": "#334155",
         "badge_fg": "#22C55E",
+        "tooltip_bg": "#1B2336",
+        "tooltip_fg": "#F8FAFC",
+        "step_done_fg": "#22C55E",
+        "step_next_fg": "#F8FAFC",
+        "step_idle_fg": "#94A3B8",
     },
     "light": {
         "name": "light",
-        "label": "浅色",
-        "toggle_to": "dark",
-        "toggle_text": "切到深色",
+        "label": "浅色简洁",
         "background": "#F8FAFC",
         "surface": "#FFFFFF",
         "elevated": "#FFFFFF",
@@ -76,10 +79,123 @@ THEMES = {
         "header_bg": "#FFFFFF",
         "badge_bg": "#D1FAE5",
         "badge_fg": "#047857",
+        "tooltip_bg": "#FFFFFF",
+        "tooltip_fg": "#0F172A",
+        "step_done_fg": "#059669",
+        "step_next_fg": "#0F172A",
+        "step_idle_fg": "#94A3B8",
+    },
+    "midnight": {
+        "name": "midnight",
+        "label": "午夜蓝",
+        "background": "#020617",
+        "surface": "#0B1220",
+        "elevated": "#111C33",
+        "foreground": "#E0F2FE",
+        "muted": "#7DD3FC",
+        "border": "#1E3A5F",
+        "accent": "#38BDF8",
+        "accent_on": "#020617",
+        "danger": "#FB7185",
+        "danger_on": "#020617",
+        "log_bg": "#01040F",
+        "log_fg": "#E0F2FE",
+        "log_err": "#FB7185",
+        "tab_selected_bg": "#38BDF8",
+        "tab_selected_fg": "#020617",
+        "tab_bg": "#111C33",
+        "tab_fg": "#BAE6FD",
+        "entry_bg": "#01040F",
+        "entry_fg": "#E0F2FE",
+        "select_bg": "#38BDF8",
+        "select_fg": "#020617",
+        "status_bg": "#111C33",
+        "status_fg": "#E0F2FE",
+        "header_bg": "#01040F",
+        "badge_bg": "#0C4A6E",
+        "badge_fg": "#7DD3FC",
+        "tooltip_bg": "#0B1220",
+        "tooltip_fg": "#E0F2FE",
+        "step_done_fg": "#38BDF8",
+        "step_next_fg": "#E0F2FE",
+        "step_idle_fg": "#64748B",
+    },
+    "paper": {
+        "name": "paper",
+        "label": "纸感浅色",
+        "background": "#F7F3EA",
+        "surface": "#FFFDF8",
+        "elevated": "#FFFFFF",
+        "foreground": "#292524",
+        "muted": "#78716C",
+        "border": "#E7E0D4",
+        "accent": "#B45309",
+        "accent_on": "#FFFDF8",
+        "danger": "#B91C1C",
+        "danger_on": "#FFFDF8",
+        "log_bg": "#FFFDF8",
+        "log_fg": "#292524",
+        "log_err": "#B91C1C",
+        "tab_selected_bg": "#B45309",
+        "tab_selected_fg": "#FFFDF8",
+        "tab_bg": "#EDE6D8",
+        "tab_fg": "#44403C",
+        "entry_bg": "#FFFFFF",
+        "entry_fg": "#292524",
+        "select_bg": "#B45309",
+        "select_fg": "#FFFDF8",
+        "status_bg": "#EDE6D8",
+        "status_fg": "#292524",
+        "header_bg": "#FFFDF8",
+        "badge_bg": "#FED7AA",
+        "badge_fg": "#9A3412",
+        "tooltip_bg": "#FFFDF8",
+        "tooltip_fg": "#292524",
+        "step_done_fg": "#B45309",
+        "step_next_fg": "#292524",
+        "step_idle_fg": "#A8A29E",
+    },
+    "contrast": {
+        "name": "contrast",
+        "label": "高对比",
+        "background": "#000000",
+        "surface": "#111111",
+        "elevated": "#1A1A1A",
+        "foreground": "#FFFFFF",
+        "muted": "#D4D4D4",
+        "border": "#525252",
+        "accent": "#FACC15",
+        "accent_on": "#000000",
+        "danger": "#F87171",
+        "danger_on": "#000000",
+        "log_bg": "#000000",
+        "log_fg": "#FFFFFF",
+        "log_err": "#F87171",
+        "tab_selected_bg": "#FACC15",
+        "tab_selected_fg": "#000000",
+        "tab_bg": "#222222",
+        "tab_fg": "#F5F5F5",
+        "entry_bg": "#000000",
+        "entry_fg": "#FFFFFF",
+        "select_bg": "#FACC15",
+        "select_fg": "#000000",
+        "status_bg": "#222222",
+        "status_fg": "#FFFFFF",
+        "header_bg": "#000000",
+        "badge_bg": "#333333",
+        "badge_fg": "#FACC15",
+        "tooltip_bg": "#222222",
+        "tooltip_fg": "#FFFFFF",
+        "step_done_fg": "#FACC15",
+        "step_next_fg": "#FFFFFF",
+        "step_idle_fg": "#A3A3A3",
     },
 }
 
-VALID_MODES = ("dark", "light")
+# 运行时当前 palette（Tooltip 等无 root 引用的组件使用）
+CURRENT_PAL = dict(THEMES["dark"])
+
+VALID_MODES = tuple(THEME_ORDER)
 
 
 def normalize_mode(mode) -> str:
@@ -87,8 +203,31 @@ def normalize_mode(mode) -> str:
     return m if m in VALID_MODES else "dark"
 
 
+def theme_display_names() -> list:
+    return [f"{THEMES[k]['label']} ({k})" for k in THEME_ORDER]
+
+
+def label_to_mode(label_or_mode) -> str:
+    """Combobox 显示名或 id → 模式 id"""
+    s = (label_or_mode or "").strip()
+    if s in VALID_MODES:
+        return s
+    for k in THEME_ORDER:
+        if s == THEMES[k]["label"] or s.startswith(f"{THEMES[k]['label']} ("):
+            return k
+        if s.endswith(f"({k})"):
+            return k
+    return normalize_mode(s)
+
+
 def get_palette(mode=None) -> dict:
-    return dict(THEMES[normalize_mode(mode)])
+    pal = dict(THEMES[normalize_mode(mode)])
+    # 兼容旧 toggle 字段
+    idx = THEME_ORDER.index(pal["name"])
+    nxt = THEME_ORDER[(idx + 1) % len(THEME_ORDER)]
+    pal["toggle_to"] = nxt
+    pal["toggle_text"] = f"切到{THEMES[nxt]['label']}"
+    return pal
 
 
 def theme_toggle_text(mode=None) -> str:
@@ -97,7 +236,9 @@ def theme_toggle_text(mode=None) -> str:
 
 def apply_ttk_theme(root: tk.Misc, mode=None) -> dict:
     """把 palette 应用到 root 及 ttk.Style；返回当前 palette。"""
+    global CURRENT_PAL
     pal = get_palette(mode)
+    CURRENT_PAL = dict(pal)
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
@@ -241,3 +382,16 @@ def try_dark_titlebar(root: tk.Misc, dark: bool) -> None:
             ctypes.byref(value), ctypes.sizeof(value))
     except Exception:
         pass
+
+
+def is_dark_palette(mode_or_pal=None) -> bool:
+    """按背景亮度判断是否深色主题（midnight/contrast 等也算深色）。"""
+    pal = mode_or_pal if isinstance(mode_or_pal, dict) else get_palette(mode_or_pal)
+    bg = str(pal.get("background", "#0F172A")).lstrip("#")
+    if len(bg) >= 6:
+        try:
+            r, g, b = int(bg[0:2], 16), int(bg[2:4], 16), int(bg[4:6], 16)
+            return (0.299 * r + 0.587 * g + 0.114 * b) < 128
+        except ValueError:
+            pass
+    return pal.get("name") in ("dark", "midnight", "contrast")

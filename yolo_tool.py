@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序
 ================================
-版本: 3.2 (2026-09-18) — 双主题(深/浅) + 顶栏/按钮/日志布局打磨
+版本: 3.3 (2026-09-18) — 工作流步骤指示 + 5 套主题 + Tooltip 主题化
 运行方式: 用带 ultralytics 的 python 环境执行（推荐双击 启动工具.bat）
 
 七个页签对应完整工作流:
@@ -29,7 +29,49 @@ import ui_theme
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v3.2"
+APP_VERSION = "v3.3"
+
+STEP_TITLES = [
+    "① 视频抽帧",
+    "② 抽取20%",
+    "③ 启动标注",
+    "④ 第一次训练",
+    "⑤ 预测剩余80%",
+    "⑥ 微调+最终划分",
+    "⑦ 第二次训练",
+]
+STEP_SHORT = ["①抽帧", "②抽取", "③标注", "④训练", "⑤预测", "⑥划分", "⑦二训"]
+
+
+def infer_workflow_steps(root):
+    """根据项目目录产物推断 7 步完成状态，返回 list[bool]。"""
+    done = [False] * 7
+    if not root or not os.path.isdir(root):
+        return done
+    def n_img(d):
+        return len(core.list_images(d)) if os.path.isdir(d) else 0
+    def n_txt(d):
+        if not os.path.isdir(d):
+            return 0
+        return sum(1 for f in os.listdir(d)
+                   if f.lower().endswith(".txt") and os.path.isfile(os.path.join(d, f)))
+    done[0] = n_img(os.path.join(root, "images_all")) > 0
+    ds_img = os.path.join(root, "dataset", "images", "train")
+    done[1] = n_img(ds_img) > 0 and os.path.isfile(os.path.join(root, "dataset", "classes.txt"))
+    done[2] = n_txt(os.path.join(root, "dataset", "labels", "train")) > 0
+    res = os.path.join(root, "result")
+    best_hits = 0
+    if os.path.isdir(res):
+        for dirpath, dirnames, filenames in os.walk(res):
+            dirnames[:] = [d for d in dirnames if d not in ("__pycache__",)]
+            if "best.pt" in filenames:
+                best_hits += 1
+    done[3] = best_hits >= 1
+    done[4] = n_txt(os.path.join(root, "rest_labels")) > 0
+    done[5] = n_img(os.path.join(root, "final_dataset", "images", "train")) > 0
+    # ⑦ 二次训练：有 final_dataset 且 result 下 ≥2 个含 best.pt 的 run
+    done[6] = done[5] and best_hits >= 2
+    return done
 
 DEFAULT_CONFIG = {
     "version": 2,
@@ -213,15 +255,17 @@ class Tooltip:
     def _show(self):
         if self.tip_win is not None:
             return
+        pal = getattr(ui_theme, "CURRENT_PAL", {}) or {}
         x = self.widget.winfo_rootx() + 18
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
         self.tip_win = tk.Toplevel(self.widget)
         self.tip_win.wm_overrideredirect(True)
         self.tip_win.wm_geometry(f"+{x}+{y}")
         lbl = tk.Label(self.tip_win, text=self.text, justify=tk.LEFT,
-                       background="#ffffe6", foreground="#222",
+                       background=pal.get("tooltip_bg", "#ffffe6"),
+                       foreground=pal.get("tooltip_fg", "#222"),
                        relief=tk.SOLID, borderwidth=1,
-                       font=("Microsoft YaHei UI", 9),
+                       font=ui_theme.UI_FONT,
                        wraplength=420, padx=10, pady=8)
         lbl.pack()
 
@@ -376,8 +420,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("980x780")
-        self.minsize(900, 700)
+        self.geometry("1040x800")
+        self.minsize(960, 720)
 
         self.cfg = Config()
         self.runner = JobRunner(self, on_line=self._on_job_line,
@@ -391,6 +435,8 @@ class App(tk.Tk):
         self._train_batch = None         # 多模型对比: [{model, save_dir, elapsed}]
         self._batch_running = False
         self._last_label_stats = None    # 步骤⑤ 质量报告缓存
+        self._step_widgets = []
+        self._step_done = [False] * 7
         self.theme_mode = ui_theme.normalize_mode(self.get_ui_cfg().get("theme", "dark"))
         self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
 
@@ -401,7 +447,8 @@ class App(tk.Tk):
         self.log("欢迎使用 YOLO 数据集工具箱。请先在顶部选择项目根目录。")
         self.log("流程建议按页签顺序: 抽帧→抽取20%→标注→训练→预测→微调划分→二次训练")
         self._report_env()
-        ui_theme.try_dark_titlebar(self, self.theme_mode == "dark")
+        ui_theme.try_dark_titlebar(self, ui_theme.is_dark_palette(self.theme_mode))
+        self.refresh_workflow_steps()
 
     # ---------------- 主题 ---------------- #
 
@@ -425,10 +472,11 @@ class App(tk.Tk):
             self.title_label.configure(style="Header.TLabel", text=APP_TITLE)
         if getattr(self, "badge_label", None):
             self.badge_label.configure(style="Badge.TLabel", text=APP_VERSION)
-        if getattr(self, "btn_theme", None):
-            self.btn_theme.configure(
-                style="TButton",
-                text=f"主题: {ui_theme.theme_toggle_text(self.theme_mode)}")
+        if getattr(self, "var_theme", None):
+            try:
+                self.var_theme.set(f"{self.pal['label']} ({self.theme_mode})")
+            except tk.TclError:
+                pass
         if getattr(self, "status_label", None):
             self.status_label.configure(style="Status.TLabel")
         if getattr(self, "logbox", None):
@@ -437,18 +485,28 @@ class App(tk.Tk):
             self.logbox.tag_configure("err", foreground=self.pal["log_err"])
             self.logbox.tag_configure("ok", foreground=self.pal["accent"])
             self.logbox.configure(state=tk.DISABLED)
-        if getattr(self, "top_bar", None):
+        if getattr(self, "header_root_frame", None):
             try:
-                for w in self.top_bar.winfo_children():
-                    if isinstance(w, ttk.Label) and not str(w.cget("style")):
-                        w.configure(style="Header.Muted.TLabel")
+                self.header_root_frame.configure(style="Header.TFrame")
             except tk.TclError:
                 pass
-        ui_theme.try_dark_titlebar(self, self.theme_mode == "dark")
+        if getattr(self, "step_frame", None):
+            try:
+                self.step_frame.configure(style="Header.TFrame")
+            except tk.TclError:
+                pass
+        self.refresh_workflow_steps()
+        ui_theme.try_dark_titlebar(self, ui_theme.is_dark_palette(self.theme_mode))
         self.log(f"已切换到{self.pal['label']}主题")
 
     def toggle_theme(self):
         self.apply_theme(self.pal.get("toggle_to", "light"))
+
+    def on_theme_combo(self, _e=None):
+        sel = self.var_theme.get() if getattr(self, "var_theme", None) else ""
+        mode = ui_theme.label_to_mode(sel)
+        if mode != self.theme_mode:
+            self.apply_theme(mode)
 
     def _make_btn(self, parent, text, command=None, kind="secondary", **kw):
         style = {
@@ -457,6 +515,65 @@ class App(tk.Tk):
             "secondary": "TButton",
         }.get(kind, "TButton")
         return ttk.Button(parent, text=text, command=command, style=style, **kw)
+
+    # ---------------- 工作流步骤指示 ---------------- #
+
+    def _goto_tab(self, index):
+        try:
+            self.nb.select(index)
+        except tk.TclError:
+            pass
+
+    def _build_step_indicator(self, parent):
+        self.step_frame = ttk.Frame(parent, style="Header.TFrame")
+        self.step_frame.pack(fill=tk.X, pady=(0, 4))
+        self._step_widgets = []
+        for i, short in enumerate(STEP_SHORT):
+            lbl = tk.Label(self.step_frame, text=short, padx=8, pady=2,
+                           cursor="hand2")
+            lbl.pack(side=tk.LEFT, padx=(0, 2))
+            lbl.bind("<Button-1>", lambda _e, idx=i: self._goto_tab(idx))
+            self._step_widgets.append(lbl)
+        ttk.Button(self.step_frame, text="刷新状态",
+                   command=self.refresh_workflow_steps).pack(side=tk.RIGHT)
+
+    def refresh_workflow_steps(self):
+        if not getattr(self, "step_frame", None) or not self._step_widgets:
+            return
+        root = ""
+        try:
+            root = self.var_root.get().strip()
+        except tk.TclError:
+            root = ""
+        try:
+            self._step_done = infer_workflow_steps(root)
+        except Exception:
+            self._step_done = [False] * 7
+        pal = self.pal or ui_theme.get_palette(self.theme_mode)
+        next_idx = next((i for i, d in enumerate(self._step_done) if not d), None)
+        for i, lbl in enumerate(self._step_widgets):
+            done = self._step_done[i]
+            is_next = (i == next_idx)
+            if done:
+                text, fg = f"✓ {STEP_SHORT[i]}", pal.get("step_done_fg", pal.get("accent"))
+            elif is_next:
+                text, fg = STEP_SHORT[i], pal.get("step_next_fg", pal.get("foreground"))
+            else:
+                text, fg = STEP_SHORT[i], pal.get("step_idle_fg", pal.get("muted"))
+            try:
+                lbl.configure(text=text, fg=fg,
+                              bg=pal.get("header_bg", pal.get("background")),
+                              font=ui_theme.UI_FONT)
+            except tk.TclError:
+                pass
+            # 页签标题
+            if hasattr(self, "nb") and i < len(self.nb.tabs()):
+                base = STEP_TITLES[i]
+                title = f"✓ {base}" if done else base
+                try:
+                    self.nb.tab(i, text=title)
+                except tk.TclError:
+                    pass
 
     def _report_env(self):
         """启动时展示环境探测结果，缺失时给出明确指引"""
@@ -647,20 +764,28 @@ class App(tk.Tk):
         self.title_label.pack(side=tk.LEFT)
         self.badge_label = ttk.Label(title_row, text=APP_VERSION, style="Badge.TLabel")
         self.badge_label.pack(side=tk.LEFT, padx=(8, 0))
-        self.btn_theme = ttk.Button(
-            title_row,
-            text=f"主题: {ui_theme.theme_toggle_text(self.theme_mode)}",
-            command=self.toggle_theme)
-        self.btn_theme.pack(side=tk.RIGHT)
+        ttk.Label(title_row, text="主题", style="Header.Muted.TLabel").pack(
+            side=tk.RIGHT, padx=(8, 0))
+        self.var_theme = tk.StringVar(
+            value=f"{self.pal.get('label', self.theme_mode)} ({self.theme_mode})")
+        self.cb_theme = ttk.Combobox(
+            title_row, textvariable=self.var_theme, width=16, state="readonly",
+            values=ui_theme.theme_display_names())
+        self.cb_theme.pack(side=tk.RIGHT)
+        self.cb_theme.bind("<<ComboboxSelected>>", self.on_theme_combo)
 
-        top = ttk.Frame(self.header_frame, style="Header.TFrame", padding=(0, 8, 0, 2))
-        top.pack(side=tk.TOP, fill=tk.X)
+        self.header_root_frame = ttk.Frame(
+            self.header_frame, style="Header.TFrame", padding=(0, 8, 0, 2))
+        self.header_root_frame.pack(side=tk.TOP, fill=tk.X)
+        top = self.header_root_frame
         ttk.Label(top, text="项目根目录", style="Header.Muted.TLabel").pack(side=tk.LEFT)
         self.var_root = tk.StringVar()
         self.cb_root = ttk.Combobox(top, textvariable=self.var_root, width=58)
         self.cb_root.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8)
         ttk.Button(top, text="浏览…", command=self.browse_root).pack(side=tk.LEFT)
         self.var_root.trace_add("write", lambda *a: self._on_root_changed())
+
+        self._build_step_indicator(self.header_frame)
 
         nb = ttk.Notebook(self)
         nb.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=8, pady=(4, 3))
@@ -892,6 +1017,7 @@ class App(tk.Tk):
             self.log(f"✔ {what}完成")
         else:
             self.log(f"✘ {what}失败，详见日志", error=True)
+        self.refresh_workflow_steps()
 
     # ---------- 页签③ 启动标注 ---------- #
 
@@ -1185,6 +1311,7 @@ class App(tk.Tk):
         self.refresh_yaml_labels()
         self._update_preview2()
         self._update_preview6()
+        self.refresh_workflow_steps()
 
     # —— 数量实时预览 ——
 
@@ -1819,6 +1946,7 @@ class App(tk.Tk):
         self.set_busy(False)
         self._set_progress("reset", 0, 0)
         self.status_var.set("空闲")
+        self.refresh_workflow_steps()
         if code == 0:
             self.log("✔ 任务完成")
             hook = getattr(self.runner, "_on_done", None)
