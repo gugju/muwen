@@ -62,16 +62,28 @@ def infer_workflow_steps(root):
     done[2] = n_txt(os.path.join(root, "dataset", "labels", "train")) > 0
     res = os.path.join(root, "result")
     best_hits = 0
+    second_trained = False
     if os.path.isdir(res):
         for dirpath, dirnames, filenames in os.walk(res):
             dirnames[:] = [d for d in dirnames if d not in ("__pycache__",)]
             if "best.pt" in filenames:
                 best_hits += 1
+            # run 目录的 args.yaml 记录了实际使用的数据集（best.pt 在 weights/ 下）；
+            # 只有数据集指向 final_dataset 才是「⑦ 二次训练」的产物
+            if "args.yaml" in filenames and os.path.isfile(
+                    os.path.join(dirpath, "weights", "best.pt")):
+                try:
+                    with open(os.path.join(dirpath, "args.yaml"), "r",
+                              encoding="utf-8", errors="replace") as af:
+                        if "final_dataset" in af.read():
+                            second_trained = True
+                except Exception:
+                    pass
     done[3] = best_hits >= 1
     done[4] = n_txt(os.path.join(root, "rest_labels")) > 0
     done[5] = n_img(os.path.join(root, "final_dataset", "images", "train")) > 0
-    # ⑦ 二次训练：有 final_dataset 且 result 下 ≥2 个含 best.pt 的 run
-    done[6] = done[5] and best_hits >= 2
+    # ⑦ 二次训练：有 final_dataset 且存在用 final_dataset 训练出的 run
+    done[6] = done[5] and second_trained
     return done
 
 DEFAULT_CONFIG = {
@@ -398,15 +410,23 @@ class JobRunner:
         self.pending.clear()
 
         def killer():
+            pid = self.proc.pid
             try:
                 self.proc.terminate()
             except Exception:
-                return
+                pass
             try:
                 self.proc.wait(3)
             except Exception:
                 try:
                     self.proc.kill()
+                except Exception:
+                    pass
+            # DataLoader 子进程在 Windows 上会残留，连进程树一起收掉
+            if os.name == "nt":
+                try:
+                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                   capture_output=True, timeout=10)
                 except Exception:
                     pass
 
@@ -422,6 +442,9 @@ class App(tk.Tk):
         # DPI 感知须在窗口创建前；此处 best-effort，main() 里会更早再调一次
         self._dpi_scale = ui_dpi.enable_windows_dpi_awareness()
         super().__init__()
+        # tk.Tk 实例本身没有 root 属性，线程收尾依赖 self.root.after 必须先补上
+        self.root = self
+        self._ui_queue = queue.Queue()
         self._tk_scaling = ui_dpi.apply_tk_scaling(self, self._dpi_scale)
         self.title(APP_TITLE)
         geo = ui_dpi.scaled_geometry(1040, 800, self._dpi_scale)
@@ -447,6 +470,7 @@ class App(tk.Tk):
         self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
 
         self._build_ui()
+        self.after(80, self._drain_ui)
         self._load_config_to_widgets()
         self.refresh_yaml_labels()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -610,6 +634,22 @@ class App(tk.Tk):
                 "err", foreground=self.pal.get("log_err", "#c0392b"))
         self.logbox.see(tk.END)
         self.logbox.configure(state=tk.DISABLED)
+
+    def _call_ui(self, fn, *args, **kwargs):
+        """工作线程到主线程的唯一通道：入队即可，绝不直接碰 tkinter 控件"""
+        self._ui_queue.put((fn, args, kwargs))
+
+    def _drain_ui(self):
+        while True:
+            try:
+                fn, args, kwargs = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn(*args, **kwargs)
+            except Exception:
+                pass
+        self.after(80, self._drain_ui)
 
     def set_busy(self, busy, stop_name=None):
         for b in self.start_buttons:
@@ -1001,20 +1041,20 @@ class App(tk.Tk):
 
         def work():
             code = 0
-            core.log_hook = lambda m: self.root.after(0, self.log, m)
+            core.log_hook = lambda m: self._call_ui(self.log, m)
             try:
                 core.run_move20(imgs_all, ds, sample, inner,
                                 class_names=tuple(classes))
             except core.JobError as e:
-                self.log(f"JOB_ERROR: {e}", error=True)
+                self._call_ui(self.log, f"JOB_ERROR: {e}", error=True)
                 code = 2
             except Exception:
                 import traceback
-                self.log(traceback.format_exc(), error=True)
+                self._call_ui(self.log, traceback.format_exc(), error=True)
                 code = 1
             finally:
                 core.log_hook = None
-            self.root.after(0, lambda: self._finish_light(code, "抽取"))
+                self._call_ui(self._finish_light, code, "抽取")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1055,6 +1095,24 @@ class App(tk.Tk):
         ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
                   justify=tk.LEFT).pack(anchor=tk.W, pady=6)
 
+    def _browse_custom_models(self, var):
+        """浏览选择本地模型权重文件，追加到自定义输入框（逗号分隔、自动去重）"""
+        paths = filedialog.askopenfilename(
+            parent=self, title="选择模型权重文件",
+            filetypes=[("PyTorch 权重", "*.pt"), ("ONNX 模型", "*.onnx"),
+                       ("所有文件", "*.*")],
+            multiple=True)
+        if not paths:
+            return
+        if isinstance(paths, str):
+            paths = self.tk.splitlist(paths)
+        cur = [x.strip() for x in var.get().split(",") if x.strip()]
+        for p in paths:
+            p = os.path.normpath(p)
+            if p not in cur:
+                cur.append(p)
+        var.set(", ".join(cur))
+
     def _resolve_labelimg(self):
         exe = self.var_labelimg.get().strip()
         found = core.find_labelimg_exe(exe or None)
@@ -1092,6 +1150,15 @@ class App(tk.Tk):
             with open(classes_txt, "w", encoding="utf-8") as fo:
                 fo.write("\n".join(names) + "\n")
             self.log(f"已生成 classes.txt: {classes_txt}")
+        # labelImg 读取已有 YOLO 标签时只认保存目录里的 classes.txt，
+        # 缺失会 FileNotFoundError 闪退（⑥rest微调的预测标签场景必踩）
+        try:
+            os.makedirs(lbl_dir, exist_ok=True)
+            dst_classes = os.path.join(lbl_dir, "classes.txt")
+            if not os.path.isfile(dst_classes):
+                shutil.copyfile(classes_txt, dst_classes)
+        except Exception:
+            pass
         self.save_config_from_widgets()
         try:
             subprocess.Popen([found, img_dir, classes_txt, lbl_dir],
@@ -1137,6 +1204,9 @@ class App(tk.Tk):
         var_custom = tk.StringVar()
         ttk.Entry(row_custom, textvariable=var_custom, width=30).pack(
             side=tk.LEFT, padx=4)
+        ttk.Button(row_custom, text="浏览…",
+                   command=lambda: self._browse_custom_models(var_custom)).pack(
+            side=tk.LEFT, padx=(0, 6))
         ttk.Label(row_custom, text="(逗号分隔，可填本地路径,如 D:/xx/best.pt)",
                   style="Muted.TLabel").pack(side=tk.LEFT)
 
@@ -1369,8 +1439,17 @@ class App(tk.Tk):
 
         names = core.read_classes(classes_txt) if os.path.isfile(classes_txt) else []
         if not names:
+            # final_dataset 由 dataset 划分而来、类别一致；
+            # 旧版划分产物没有 classes.txt 时回退到 dataset 的类别文件
+            fallback = os.path.join(root, "dataset", "classes.txt")
+            names = core.read_classes(fallback) if os.path.isfile(fallback) else []
+            if names:
+                classes_txt = fallback
+        if not names:
+            step_hint = ("请先完成步骤②" if kind == "dataset"
+                         else "请先完成步骤⑥（最终划分）")
             messagebox.showerror("错误", f"找不到有效的 classes.txt:\n{classes_txt}"
-                                         "\n\n请先完成步骤②")
+                                         f"\n\n{step_hint}")
             return
         img_train = os.path.join(ds_root, "images", "train")
         img_val = os.path.join(ds_root, "images", "val")
@@ -1669,6 +1748,8 @@ class App(tk.Tk):
         n = core.post_predict_copy(src_labels, dst)
         self.log(f"✔ 已复制 {n} 个预测txt → {dst}")
         self._report_label_quality(root)
+        # 步骤条按 rest_labels 推断⑤完成，收尾复制后必须再刷新一次
+        self.refresh_workflow_steps()
 
     def _report_label_quality(self, root):
         """步骤⑤ 预测质量报告：统计 images_all + rest_labels"""
@@ -1860,21 +1941,24 @@ class App(tk.Tk):
         self.log(f"▶ 最终划分: {imgs} + {lbls} → {out} ({rt:g}/{rv:g}/余)"
                  + ("，无检出图当背景纳入" if empty_bg else ""))
 
+        names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
+
         def work():
             code = 0
-            core.log_hook = lambda m: self.root.after(0, self.log, m)
+            core.log_hook = lambda m: self._call_ui(self.log, m)
             try:
-                core.run_split(imgs, lbls, out, rt, rv, empty_bg=empty_bg)
+                core.run_split(imgs, lbls, out, rt, rv, empty_bg=empty_bg,
+                               class_names=names)
             except core.JobError as e:
-                self.log(f"JOB_ERROR: {e}", error=True)
+                self._call_ui(self.log, f"JOB_ERROR: {e}", error=True)
                 code = 2
             except Exception:
                 import traceback
-                self.log(traceback.format_exc(), error=True)
+                self._call_ui(self.log, traceback.format_exc(), error=True)
                 code = 1
             finally:
                 core.log_hook = None
-            self.root.after(0, lambda: self._finish_light(code, "最终划分"))
+                self._call_ui(self._finish_light, code, "最终划分")
 
         threading.Thread(target=work, daemon=True).start()
 

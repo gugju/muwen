@@ -50,7 +50,13 @@ def log(msg):
     try:
         print(text, flush=True)
     except UnicodeEncodeError:
-        print(text.encode("gbk", errors="replace").decode("gbk"), flush=True)
+        try:
+            print(text.encode("gbk", errors="replace").decode("gbk"), flush=True)
+        except Exception:
+            pass
+    except Exception:
+        # pythonw 无控制台时 stdout 为 None，日志丢失也不能影响任务
+        pass
 
 
 # ---------------------------------------------------------------- #
@@ -399,7 +405,7 @@ def pair_images_labels(images_dir, labels_dir):
 # ---------------------------------------------------------------- #
 
 def run_split(images_dir, labels_dir, out_root,
-              r_train=0.7, r_val=0.2, empty_bg=False):
+              r_train=0.7, r_val=0.2, empty_bg=False, class_names=None):
     """
     将 images_dir + labels_dir 的配对样本【复制】划分为:
         out_root/{images,labels}/{train,val,test}
@@ -430,6 +436,12 @@ def run_split(images_dir, labels_dir, out_root,
                 made_any = True
     if made_any:
         raise JobError(f"输出目录已有内容，请先删除或改名后再划分:\n  {out_root}")
+
+    # final_dataset 自带 classes.txt，二次训练/换机使用不依赖 dataset 目录
+    if class_names:
+        with open(os.path.join(out_root, "classes.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write("\n".join(class_names) + "\n")
 
     if empty_bg:
         # 无检出图片当背景样本：在标签目录生成空 txt，随图一起复制进 final_dataset
@@ -517,6 +529,48 @@ def build_yaml(dataset_root, names, out_path):
 # 步骤④⑦ 训练 / 步骤⑤ 预测
 # ---------------------------------------------------------------- #
 
+def _check_amp_reference():
+    """训练的 AMP 检查会在当前目录加载 yolo26n.pt；缺失/损坏时离线环境会
+    长时间卡在联网下载，或留下下载残片让后续训练报 zip 读取错误"""
+    p = os.path.join(os.getcwd(), "yolo26n.pt")
+    if not os.path.isfile(p):
+        log("[警告] 工具目录缺少 yolo26n.pt（训练的 AMP 检查需要它）。\n"
+            "       ultralytics 会尝试联网下载：网络慢时训练长时间无进展（GPU 空转），\n"
+            "       下载中断还会留下损坏文件，之后训练报 zip 读取错误。\n"
+            "       请把完整的 yolo26n.pt 复制到工具目录后重新开始训练。")
+        return
+    try:
+        with open(p, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 65557))
+            tail = f.read()
+        if b"PK\x05\x06" not in tail:
+            log("[警告] yolo26n.pt 疑似下载不完整/损坏（缺少 zip 结束记录）。\n"
+                "       请删除该文件，把完整的 yolo26n.pt 复制到工具目录后重新开始训练。")
+    except Exception:
+        pass
+
+
+def _load_yolo(weights):
+    """加载 YOLO 权重；读取被瞬时中断时给出可操作的中文提示"""
+    import torch
+    if not torch.cuda.is_available():
+        log("[警告] 未检测到可用 GPU，本任务将在 CPU 上运行，速度明显变慢")
+    from ultralytics import YOLO
+    try:
+        return YOLO(weights)
+    except Exception as e:
+        msg = str(e)
+        if ("central directory" in msg or "PytorchStreamReader" in msg
+                or "zip archive" in msg):
+            raise JobError(
+                f"权重文件读取失败（读取被中断，多为文件被占用或杀毒软件正在扫描）:\n"
+                f"  {weights}\n"
+                f"建议：稍后重试；若仍失败，把该 .pt 复制到其他目录后重新选择")
+        raise
+
+
 def run_train(data, model, project_root, epochs=300, imgsz=224, batch=32,
               patience=50, copy_paste=0.3, workers=2, cache_ram=False,
               **adv):
@@ -528,7 +582,6 @@ def run_train(data, model, project_root, epochs=300, imgsz=224, batch=32,
     os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
     if not os.path.isfile(data):
         raise JobError(f"数据集 yaml 不存在: {data}")
-    from ultralytics import YOLO
 
     kwargs = dict(data=os.path.abspath(data), epochs=epochs, imgsz=imgsz,
                   batch=batch, patience=patience, copy_paste=copy_paste,
@@ -545,7 +598,8 @@ def run_train(data, model, project_root, epochs=300, imgsz=224, batch=32,
     adv_txt = ", ".join(f"{k}={v}" for k, v in adv.items() if v is not None)
     if adv_txt:
         log(f"  高级参数: {adv_txt}")
-    y = YOLO(model)
+    _check_amp_reference()
+    y = _load_yolo(model)
     y.train(project=project, name=name, **kwargs)
     save_dir = getattr(getattr(y, "trainer", None), "save_dir", "") or \
                os.path.join(project, name)
@@ -563,10 +617,9 @@ def run_predict(weights, source_dir, conf, project, name):
         raise JobError(f"预测图片目录不存在: {source_dir}")
     if not list_images(source_dir):
         raise JobError(f"预测图片目录里没有图片: {source_dir}")
-    from ultralytics import YOLO
 
     log(f"＝ 开始预测: {source_dir}  (conf={conf})")
-    y = YOLO(weights)
+    y = _load_yolo(weights)
     y.predict(source=source_dir, save=True, show=False, save_txt=True,
               conf=conf, project=project, name=name, exist_ok=True)
     save_dir = os.path.join(project, name)
