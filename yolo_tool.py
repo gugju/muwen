@@ -1,16 +1,19 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-YOLO数据集工具箱 —— GUI 主程序
+YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: 3.3 (2026-09-18) — 工作流步骤指示 + 5 套主题 + Tooltip 主题化
-运行方式: 用带 ultralytics 的 python 环境执行（推荐双击 启动工具.bat）
+版本: v3.4 (2026-11-06) — 界面层从 tkinter 迁移到 PySide6/Qt
+运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
   ①视频抽帧 → ②抽取20% → ③启动标注 → ④第一次训练
   → ⑤预测剩余80% → ⑥微调+最终划分 → ⑦第二次训练
+
+旧版 tkinter 界面保留在 yolo_tool_tk.py 备查。
 """
 
+import html
 import json
 import os
 import queue
@@ -19,18 +22,23 @@ import subprocess
 import sys
 import threading
 import time
-import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, ttk
 
+from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLayout, QLineEdit,
+    QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QScrollArea, QSpinBox, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+
+import qt_charts
+import qt_theme
 import tool_core as core
-import ui_charts
-import ui_dpi
-import ui_theme
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v3.3"
+APP_VERSION = "v3.4"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -49,13 +57,16 @@ def infer_workflow_steps(root):
     done = [False] * 7
     if not root or not os.path.isdir(root):
         return done
+
     def n_img(d):
         return len(core.list_images(d)) if os.path.isdir(d) else 0
+
     def n_txt(d):
         if not os.path.isdir(d):
             return 0
         return sum(1 for f in os.listdir(d)
                    if f.lower().endswith(".txt") and os.path.isfile(os.path.join(d, f)))
+
     done[0] = n_img(os.path.join(root, "images_all")) > 0
     ds_img = os.path.join(root, "dataset", "images", "train")
     done[1] = n_img(ds_img) > 0 and os.path.isfile(os.path.join(root, "dataset", "classes.txt"))
@@ -85,6 +96,7 @@ def infer_workflow_steps(root):
     # ⑦ 二次训练：有 final_dataset 且存在用 final_dataset 训练出的 run
     done[6] = done[5] and second_trained
     return done
+
 
 DEFAULT_CONFIG = {
     "version": 2,
@@ -118,7 +130,7 @@ DEFAULT_CONFIG = {
 # 预设模型下拉值（多选）
 PRESET_MODELS = ["yolov8n.pt", "yolov8s.pt", "yolo11n.pt", "yolo11s.pt"]
 
-# 高级参数详细说明（v3.1：悬停 ❓ 显示）
+# 高级参数详细说明（悬停 ❓ 显示）
 ADV_DESCRIPTIONS = {
     "lr0": "【初始学习率】\n"
            "每次更新权重的步长，最关键的调参项之一。\n"
@@ -211,7 +223,6 @@ class Config:
             t = self.data.get(key, {})
             if isinstance(t, dict) and "model" in t:
                 m = (t.get("model") or "").strip()
-                # 磁盘旧值优先（若为空则保留默认列表）
                 if m:
                     t["models"] = [m]
                 t.pop("model", None)
@@ -246,72 +257,16 @@ class Config:
 
 
 # ================================================================ #
-# 悬停提示 (v3.1: 高级参数说明用, 纯 tkinter 实现)
-# ================================================================ #
-
-class Tooltip:
-    """鼠标悬停 0.5 秒后显示说明气泡，离开即隐藏"""
-
-    def __init__(self, widget, text):
-        self.widget = widget
-        self.text = text
-        self.tip_win = None
-        self.after_id = None
-        widget.bind("<Enter>", self._schedule, add="+")
-        widget.bind("<Leave>", self._hide, add="+")
-        widget.bind("<ButtonPress>", self._hide, add="+")
-
-    def _schedule(self, _e=None):
-        self._cancel()
-        self.after_id = self.widget.after(500, self._show)
-
-    def _show(self):
-        if self.tip_win is not None:
-            return
-        pal = getattr(ui_theme, "CURRENT_PAL", {}) or {}
-        x = self.widget.winfo_rootx() + 18
-        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
-        self.tip_win = tk.Toplevel(self.widget)
-        self.tip_win.wm_overrideredirect(True)
-        self.tip_win.wm_geometry(f"+{x}+{y}")
-        lbl = tk.Label(self.tip_win, text=self.text, justify=tk.LEFT,
-                       background=pal.get("tooltip_bg", "#ffffe6"),
-                       foreground=pal.get("tooltip_fg", "#222"),
-                       relief=tk.SOLID, borderwidth=1,
-                       font=ui_theme.UI_FONT,
-                       wraplength=420, padx=10, pady=8)
-        lbl.pack()
-
-    def _hide(self, _e=None):
-        self._cancel()
-        if self.tip_win is not None:
-            try:
-                self.tip_win.destroy()
-            except Exception:
-                pass
-            self.tip_win = None
-
-    def _cancel(self):
-        if self.after_id is not None:
-            try:
-                self.widget.after_cancel(self.after_id)
-            except Exception:
-                pass
-            self.after_id = None
-
-
-# ================================================================ #
 # 子进程任务管理器（同一时刻至多一个重活）
 # ================================================================ #
 
 class JobRunner:
     """
-    Popen + 读线程 + 队列轮询。GUI 只在主线程碰 tk 对象。
+    Popen + 读线程 + 队列轮询。GUI 只在主线程碰 Qt 对象。
     支持任务队列：连续 start() 会排队逐个执行；stop() 终止当前并清空队列。
     """
 
-    def __init__(self, root, on_line=None, on_exit=None):
-        self.root = root
+    def __init__(self, on_line=None, on_exit=None):
         self.q = queue.Queue()
         self.proc = None
         self.on_line = on_line or (lambda line: None)
@@ -363,7 +318,7 @@ class JobRunner:
                 self.q.put(None)
 
         threading.Thread(target=reader, daemon=True).start()
-        self.root.after(100, self._poll)
+        QTimer.singleShot(100, self._poll)
 
     def _poll(self):
         alive = True
@@ -379,7 +334,7 @@ class JobRunner:
                 continue
             self.on_line(line)
         if alive and self.is_running:
-            self.root.after(100, self._poll)
+            QTimer.singleShot(100, self._poll)
         elif not alive:
             # stdout 关闭 ≠ 进程退出（CUDA 清理等可能延后），
             # 必须真正 wait() 拿准确退出码，否则会误报 -1 失败
@@ -434,178 +389,402 @@ class JobRunner:
 
 
 # ================================================================ #
+# 小部件工厂
+# ================================================================ #
+
+def make_btn(parent, text, kind="secondary", on_click=None):
+    b = QPushButton(text, parent)
+    b.setProperty("kind", kind)
+    if on_click:
+        b.clicked.connect(on_click)
+    return b
+
+
+def mk_label(parent, text, kind=None, word_wrap=False):
+    lb = QLabel(text, parent)
+    if kind:
+        lb.setProperty("kind", kind)
+    lb.setWordWrap(word_wrap)
+    return lb
+
+
+def msg_error(parent, title, text):
+    QMessageBox.critical(parent, title, text)
+
+
+def msg_info(parent, title, text):
+    QMessageBox.information(parent, title, text)
+
+
+def msg_yesno(parent, title, text):
+    r = QMessageBox.question(parent, title, text,
+                             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+    return r == QMessageBox.Yes
+
+
+def msg_okcancel(parent, title, text):
+    r = QMessageBox.question(parent, title, text,
+                             QMessageBox.Ok | QMessageBox.Cancel,
+                             QMessageBox.Cancel)
+    return r == QMessageBox.Ok
+
+
+# ================================================================ #
+# 分段选择器式页签条（Segmented Control）
+# ================================================================ #
+
+class QaButton(QPushButton):
+    """快捷操作按钮：发出悬停进/出信号（弹性展开用）。"""
+    entered = Signal()
+    left = Signal()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.entered.emit()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.left.emit()
+
+
+class SegmentedBar(QFrame):
+    """圆角胶囊容器 + 当前项亮色胶囊，点击任意分段直接切换。"""
+
+    def __init__(self, items, on_select=None, parent=None):
+        super().__init__(parent)
+        self._items = list(items)
+        self._on_select = on_select
+        self._sel = 0
+        self._pal = None
+        self._tier = "m"
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self._buttons = []
+        for i, text in enumerate(self._items):
+            b = QPushButton(text, self)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, idx=i: self._click(idx))
+            lay.addWidget(b, 1)   # 等分通栏宽度，选中项整块方块高亮
+            self._buttons.append(b)
+
+    def _click(self, idx):
+        self.set_selected(idx)
+        if self._on_select:
+            self._on_select(idx)
+
+    def set_selected(self, idx):
+        if 0 <= idx < len(self._items) and idx != self._sel:
+            self._sel = idx
+            self._restyle()
+        elif self._pal is not None:
+            self._restyle()
+
+    def apply_palette(self, pal, tier="m"):
+        self._pal = pal
+        self._tier = tier
+        self._restyle()
+
+    def _restyle(self):
+        pal = self._pal or qt_theme.get_palette()
+        self.setStyleSheet(
+            f"QFrame {{ background: {pal['tab_bg']}; border-radius: 2px; }}")
+        for i, b in enumerate(self._buttons):
+            b.setStyleSheet(qt_theme.seg_style(pal, self._tier, i == self._sel))
+
+
+# ================================================================ #
 # GUI 主应用
 # ================================================================ #
 
-class App(tk.Tk):
+class App(QMainWindow):
     def __init__(self):
-        # DPI 感知须在窗口创建前；此处 best-effort，main() 里会更早再调一次
-        self._dpi_scale = ui_dpi.enable_windows_dpi_awareness()
         super().__init__()
-        # tk.Tk 实例本身没有 root 属性，线程收尾依赖 self.root.after 必须先补上
-        self.root = self
         self._ui_queue = queue.Queue()
-        self._tk_scaling = ui_dpi.apply_tk_scaling(self, self._dpi_scale)
-        self.title(APP_TITLE)
-        geo = ui_dpi.scaled_geometry(1040, 800, self._dpi_scale)
-        self.geometry(geo)
-        self.minsize(int(960 * min(self._dpi_scale, 1.25)),
-                     int(720 * min(self._dpi_scale, 1.25)))
+        self.setWindowTitle(APP_TITLE)
+        self.resize(1040, 800)
+        self.setMinimumSize(720, 520)
 
         self.cfg = Config()
-        self.runner = JobRunner(self, on_line=self._on_job_line,
+        self.runner = JobRunner(on_line=self._on_job_line,
                                 on_exit=self._on_job_exit)
         self.start_buttons = []          # 所有需要互斥禁用的按钮
         self.stop_buttons = {}           # name -> button
         self.train_tabs_meta = {}        # tab4/tab7 -> yaml kind
-        self._adv_frames = {}            # tab4/tab7 -> (高级选项frame, 展开状态var)
+        self._train_vars = {}            # tab4/tab7 -> 控件集合
         self._last_save_dir = ""
         self._on_done_hook = None
         self._train_batch = None         # 多模型对比: [{model, save_dir, elapsed}]
         self._batch_running = False
         self._last_label_stats = None    # 步骤⑤ 质量报告缓存
+        self._log_entries = []           # (msg, error) 供主题切换时重绘颜色
         self._step_widgets = []
         self._step_done = [False] * 7
-        self.theme_mode = ui_theme.normalize_mode(self.get_ui_cfg().get("theme", "dark"))
-        self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
+        self._compare_win = None
+        self._py_checked = None
+        self._py_ok = False
+
+        self.theme_mode = qt_theme.normalize_mode(
+            self.get_ui_cfg().get("theme", "dark"))
+        self.pal = qt_theme.get_palette(self.theme_mode)
+        self._tier = qt_theme.tier_for(self.width())
 
         self._build_ui()
-        self.after(80, self._drain_ui)
+        self.setStyleSheet(qt_theme.build_qss(self.pal, self._tier))
         self._load_config_to_widgets()
         self.refresh_yaml_labels()
-        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        QTimer.singleShot(80, self._drain_ui)
         self.log("欢迎使用 YOLO 数据集工具箱。请先在顶部选择项目根目录。")
         self.log("流程建议按页签顺序: 抽帧→抽取20%→标注→训练→预测→微调划分→二次训练")
         self._report_env()
-        ui_theme.try_dark_titlebar(self, ui_theme.is_dark_palette(self.theme_mode))
+        qt_theme.try_dark_titlebar(self, qt_theme.is_dark_palette(self.theme_mode))
         self.refresh_workflow_steps()
-        self.log(f"显示 DPI 缩放: {self._dpi_scale:.2f}x  "
-                 f"Tk scaling={self._tk_scaling:.2f}（字体{ui_theme.UI_FONT[1]}pt）")
+
+        # 窗口尺寸换档去抖
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(250)
+        self._resize_timer.timeout.connect(self._apply_win_scale)
 
     # ---------------- 主题 ---------------- #
 
     def get_ui_cfg(self):
-        ui = self.cfg.setdefault("ui", {})
+        ui = self.cfg.setdefault("ui", {"theme": "dark"})
         if not isinstance(ui, dict):
             ui = {"theme": "dark"}
             self.cfg["ui"] = ui
         return ui
 
     def apply_theme(self, mode=None):
-        """应用主题并刷新所有界面明文配色（无需重启）。"""
-        self.theme_mode = ui_theme.normalize_mode(mode or self.theme_mode)
-        self.pal = ui_theme.apply_ttk_theme(self, self.theme_mode)
-        self.get_ui_cfg()["theme"] = self.theme_mode
+        mode = qt_theme.normalize_mode(mode or self.theme_mode)
+        self.theme_mode = mode
+        self.pal = qt_theme.get_palette(mode)
+        self.get_ui_cfg()["theme"] = mode
         self.cfg.save()
-
-        if getattr(self, "header_frame", None):
-            self.header_frame.configure(style="Header.TFrame")
-        if getattr(self, "title_label", None):
-            self.title_label.configure(style="Header.TLabel", text=APP_TITLE)
-        if getattr(self, "badge_label", None):
-            self.badge_label.configure(style="Badge.TLabel", text=APP_VERSION)
-        if getattr(self, "var_theme", None):
-            try:
-                self.var_theme.set(f"{self.pal['label']} ({self.theme_mode})")
-            except tk.TclError:
-                pass
-        if getattr(self, "status_label", None):
-            self.status_label.configure(style="Status.TLabel")
+        self.setStyleSheet(qt_theme.build_qss(self.pal, self._tier))
+        if getattr(self, "cb_theme", None):
+            self.cb_theme.blockSignals(True)
+            self.cb_theme.setCurrentText(
+                f"{self.pal.get('label', self.theme_mode)} ({self.theme_mode})")
+            self.cb_theme.blockSignals(False)
         if getattr(self, "logbox", None):
-            ui_theme.style_logbox(self.logbox, self.pal)
-            self.logbox.configure(state=tk.NORMAL)
-            self.logbox.tag_configure("err", foreground=self.pal["log_err"])
-            self.logbox.tag_configure("ok", foreground=self.pal["accent"])
-            self.logbox.configure(state=tk.DISABLED)
-        if getattr(self, "header_root_frame", None):
-            try:
-                self.header_root_frame.configure(style="Header.TFrame")
-            except tk.TclError:
-                pass
-        if getattr(self, "step_frame", None):
-            try:
-                self.step_frame.configure(style="Header.TFrame")
-            except tk.TclError:
-                pass
+            self._rebuild_log()
+        if getattr(self, "_qa_buttons", None):
+            self._update_qa_icons()
+        if getattr(self, "_last_label_stats", None):
+            self._fill_metric_cards(self._last_label_stats)
+        qt_theme.try_dark_titlebar(self, qt_theme.is_dark_palette(self.theme_mode))
         self.refresh_workflow_steps()
-        ui_theme.try_dark_titlebar(self, ui_theme.is_dark_palette(self.theme_mode))
         self.log(f"已切换到{self.pal['label']}主题")
 
-    def toggle_theme(self):
-        self.apply_theme(self.pal.get("toggle_to", "light"))
-
-    def on_theme_combo(self, _e=None):
-        sel = self.var_theme.get() if getattr(self, "var_theme", None) else ""
-        mode = ui_theme.label_to_mode(sel)
+    def on_theme_combo(self, text):
+        mode = qt_theme.label_to_mode(text)
         if mode != self.theme_mode:
             self.apply_theme(mode)
 
-    def _make_btn(self, parent, text, command=None, kind="secondary", **kw):
-        style = {
-            "primary": "Accent.TButton",
-            "danger": "Danger.TButton",
-            "secondary": "TButton",
-        }.get(kind, "TButton")
-        return ttk.Button(parent, text=text, command=command, style=style, **kw)
+    # ---------------- 窗口自适应缩放 ---------------- #
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "_resize_timer", None):
+            self._resize_timer.start()
+
+    def _apply_win_scale(self):
+        """窗口宽度换档时联动字号/圆角（小/中/大三档）"""
+        tier = qt_theme.tier_for(self.width())
+        if tier == self._tier:
+            return
+        self._tier = tier
+        self.setStyleSheet(qt_theme.build_qss(self.pal, tier))
+        self.refresh_workflow_steps()
+
+    # ---------------- 快捷操作列（Quick Actions，方案06） ---------------- #
+
+    def _build_quick_actions(self):
+        """内容区左侧圆形图标按钮列：常用动作一键直达。
+
+        悬停弹性展开（方案02 Expanding Tab）：默认只留图标，
+        悬停时按钮展开显示文字，整列宽度弹性过渡。
+        """
+        rail = QFrame()
+        self.qa_rail = rail
+        rail.setFixedWidth(56)
+        lay = QVBoxLayout(rail)
+        lay.setContentsMargins(6, 8, 6, 8)
+        lay.setSpacing(10)
+        self._qa_buttons = {}
+        self._qa_labels = {}
+        self.qa_stop_btn = None
+        spec = [
+            # (id, 展开文字, 悬停提示, 图标, 样式, 槽)
+            ("open_result", "结果文件夹", "打开结果文件夹（result/）", "folder",
+             "primary", self.open_result_dir),
+            ("open_final", "最终数据集", "打开最终数据集（final_dataset/）", "box",
+             "secondary", self.open_final_dir),
+            ("open_predict", "预测输出", "打开预测输出（predict_out/predict1/）",
+             "chart", "secondary", self.open_predict_dir),
+            ("refresh", "刷新状态", "刷新步骤状态", "refresh", "secondary",
+             self._qa_refresh),
+            ("stop", "停止任务", "停止当前任务（连进程树一起终止）", "stop",
+             "secondary", self._qa_stop),
+        ]
+        for id_, label, tip, icon, kind, slot in spec:
+            b = QaButton(rail)
+            b.setObjectName("qa")
+            b.setProperty("kind", kind)
+            b.setFixedHeight(42)
+            b.setMinimumWidth(42)
+            b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(slot)
+            b.entered.connect(lambda idx=id_: self._qa_enter(idx))
+            b.left.connect(self._qa_leave)
+            lay.addWidget(b, 0, Qt.AlignHCenter)
+            self._qa_buttons[id_] = (b, icon)
+            self._qa_labels[id_] = label
+            if id_ == "stop":
+                self.qa_stop_btn = b
+                b.setEnabled(False)   # 空闲时与其它停止按钮一致置灰
+        lay.addStretch(1)
+        self._qa_collapse_timer = QTimer(self)
+        self._qa_collapse_timer.setSingleShot(True)
+        self._qa_collapse_timer.setInterval(60)
+        self._qa_collapse_timer.timeout.connect(self._qa_collapse)
+        self._qa_anim = None
+        self._update_qa_icons()
+        return rail
+
+    def _qa_enter(self, id_):
+        """悬停进入：该按钮展开显示文字，整列弹性变宽（方案02）"""
+        self._qa_collapse_timer.stop()
+        b, _icon = self._qa_buttons[id_]
+        if not b.text():
+            b.setText(self._qa_labels[id_])
+        wide = max(120, b.sizeHint().width() + 12)
+        self._animate_rail(wide, out=True)
+
+    def _qa_leave(self):
+        """悬停离开：短暂延迟后收起（防止按钮间移动闪缩）"""
+        self._qa_collapse_timer.start()
+
+    def _qa_collapse(self):
+        for b, _icon in self._qa_buttons.values():
+            b.setText("")
+        self._animate_rail(56, out=False)
+
+    def _animate_rail(self, width, out=True):
+        if self._qa_anim is not None:
+            self._qa_anim.stop()
+        start = self.qa_rail.width()
+        self._qa_anim = QVariantAnimation(self)
+        self._qa_anim.setStartValue(start)
+        self._qa_anim.setEndValue(width)
+        self._qa_anim.setDuration(300)
+        # 展开用 OutBack（过冲回弹 = 弹性），收起用 InBack
+        self._qa_anim.setEasingCurve(
+            QEasingCurve.OutBack if out else QEasingCurve.InBack)
+        self._qa_anim.valueChanged.connect(
+            lambda v: self.qa_rail.setFixedWidth(int(v)))
+        self._qa_anim.start()
+
+    def _update_qa_icons(self):
+        """按当前主题色重绘图标（主色按钮用反色，停止用危险色）。"""
+        for id_, (b, icon) in self._qa_buttons.items():
+            if b.property("kind") == "primary":
+                color = self.pal.get("accent_on", self.pal["foreground"])
+            elif id_ == "stop":
+                color = self.pal.get("danger", self.pal["foreground"])
+            else:
+                color = self.pal["foreground"]
+            b.setIcon(qt_theme.make_icon(icon, color, 22))
+            b.setIconSize(QSize(22, 22))
+
+    def _qa_refresh(self):
+        self.refresh_workflow_steps()
+
+    def _qa_stop(self):
+        self.log("■ 已请求停止当前任务")
+        self.runner.stop()
 
     # ---------------- 工作流步骤指示 ---------------- #
 
     def _goto_tab(self, index):
-        try:
-            self.nb.select(index)
-        except tk.TclError:
-            pass
+        if 0 <= index < self.nb.count():
+            self.nb.setCurrentIndex(index)
 
     def _build_step_indicator(self, parent):
-        self.step_frame = ttk.Frame(parent, style="Header.TFrame")
-        self.step_frame.pack(fill=tk.X, pady=(0, 4))
+        row = QHBoxLayout()
+        row.setSpacing(2)
         self._step_widgets = []
         for i, short in enumerate(STEP_SHORT):
-            lbl = tk.Label(self.step_frame, text=short, padx=8, pady=2,
-                           cursor="hand2")
-            lbl.pack(side=tk.LEFT, padx=(0, 2))
-            lbl.bind("<Button-1>", lambda _e, idx=i: self._goto_tab(idx))
-            self._step_widgets.append(lbl)
-        ttk.Button(self.step_frame, text="刷新状态",
-                   command=self.refresh_workflow_steps).pack(side=tk.RIGHT)
+            chip = QPushButton(short, parent)
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.clicked.connect(lambda _c=False, idx=i: self._goto_tab(idx))
+            row.addWidget(chip)
+            self._step_widgets.append(chip)
+        row.addStretch(1)
+        btn = make_btn(parent, "刷新状态", on_click=self.refresh_workflow_steps)
+        row.addWidget(btn)
+        return row
 
     def refresh_workflow_steps(self):
-        if not getattr(self, "step_frame", None) or not self._step_widgets:
+        if not self._step_widgets:
             return
-        root = ""
-        try:
-            root = self.var_root.get().strip()
-        except tk.TclError:
-            root = ""
+        root = self.p_root()
         try:
             self._step_done = infer_workflow_steps(root)
         except Exception:
             self._step_done = [False] * 7
-        pal = self.pal or ui_theme.get_palette(self.theme_mode)
+        pal = self.pal or qt_theme.get_palette(self.theme_mode)
         next_idx = next((i for i, d in enumerate(self._step_done) if not d), None)
-        for i, lbl in enumerate(self._step_widgets):
+        sel_idx = self.nb.currentIndex()
+        self.seg_bar.apply_palette(pal, self._tier)
+        self.seg_bar.set_selected(sel_idx)
+        for i, chip in enumerate(self._step_widgets):
             done = self._step_done[i]
             is_next = (i == next_idx)
-            if done:
-                text, fg = f"✓ {STEP_SHORT[i]}", pal.get("step_done_fg", pal.get("accent"))
+            is_sel = (i == sel_idx)
+            text = f"✓ {STEP_SHORT[i]}" if done else STEP_SHORT[i]
+            if is_sel:
+                fg = pal.get("step_pill_fg", pal.get("foreground"))
+            elif done:
+                fg = pal.get("step_done_fg", pal.get("accent"))
             elif is_next:
-                text, fg = STEP_SHORT[i], pal.get("step_next_fg", pal.get("foreground"))
+                fg = pal.get("step_next_fg", pal.get("foreground"))
             else:
-                text, fg = STEP_SHORT[i], pal.get("step_idle_fg", pal.get("muted"))
-            try:
-                lbl.configure(text=text, fg=fg,
-                              bg=pal.get("header_bg", pal.get("background")),
-                              font=ui_theme.UI_FONT)
-            except tk.TclError:
-                pass
-            # 页签标题
-            if hasattr(self, "nb") and i < len(self.nb.tabs()):
-                base = STEP_TITLES[i]
-                title = f"✓ {base}" if done else base
-                try:
-                    self.nb.tab(i, text=title)
-                except tk.TclError:
-                    pass
+                fg = pal.get("step_idle_fg", pal.get("muted"))
+            chip.setText(text)
+            chip.setStyleSheet(qt_theme.chip_style(pal, self._tier, is_sel, fg))
+            base = STEP_TITLES[i]
+            self.nb.setTabText(i, f"✓ {base}" if done else base)
+        self._update_page_title(sel_idx, next_idx)
+
+    def _update_page_title(self, sel_idx, next_idx):
+        """页面大标题 + 状态徽标 + 步计数，随页签/步骤状态同步"""
+        if not getattr(self, "page_title", None):
+            return
+        i = sel_idx if sel_idx is not None and 0 <= sel_idx < 7 else 0
+        self.page_title.setText(STEP_TITLES[i])
+        pal = self.pal
+        if self._step_done[i]:
+            text = "✓ 已完成"
+            bg, fg = pal.get("accent"), pal.get("accent_on")
+        elif i == next_idx:
+            text = "下一步"
+            bg, fg = pal.get("elevated"), pal.get("foreground")
+        else:
+            text = "未开始"
+            bg, fg = "transparent", pal.get("muted")
+        self.page_badge.setText(text)
+        self.page_badge.setStyleSheet(
+            f"background: {bg}; color: {fg};"
+            f" border: 1px solid {pal.get('border')};"
+            f" border-radius: 8px; padding: 2px 10px; font-size: 9pt;")
+        self.page_counter.setText(f"第 {i + 1} 步 / 共 7 步")
+
+    def _on_tab_changed(self, _idx):
+        self.refresh_workflow_steps()
 
     def _report_env(self):
         """启动时展示环境探测结果，缺失时给出明确指引"""
@@ -626,17 +805,27 @@ class App(tk.Tk):
     # ---------------- 基础设施 ---------------- #
 
     def log(self, msg, error=False):
-        self.logbox.configure(state=tk.NORMAL)
-        self.logbox.insert(tk.END, str(msg) + "\n")
-        if error:
-            self.logbox.tag_add("err", "end-2l", "end-1l")
-            self.logbox.tag_configure(
-                "err", foreground=self.pal.get("log_err", "#c0392b"))
-        self.logbox.see(tk.END)
-        self.logbox.configure(state=tk.DISABLED)
+        self._log_entries.append((str(msg), bool(error)))
+        if len(self._log_entries) > 5000:
+            del self._log_entries[:1000]
+        self._append_log_html(str(msg), error)
+
+    def _append_log_html(self, msg, error):
+        text = html.escape(msg).replace("\n", "<br>")
+        color = self.pal.get("log_err", "#c0392b") if error else \
+            self.pal.get("log_fg", "#000000")
+        self.logbox.append(f'<span style="color:{color}">{text}</span>')
+        sb = self.logbox.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+    def _rebuild_log(self):
+        """主题切换后按当前配色重绘全部日志（HTML 颜色是写死的，需重写）"""
+        self.logbox.clear()
+        for msg, err in self._log_entries[-2000:]:
+            self._append_log_html(msg, err)
 
     def _call_ui(self, fn, *args, **kwargs):
-        """工作线程到主线程的唯一通道：入队即可，绝不直接碰 tkinter 控件"""
+        """工作线程到主线程的唯一通道：入队即可，绝不直接碰 Qt 控件"""
         self._ui_queue.put((fn, args, kwargs))
 
     def _drain_ui(self):
@@ -649,51 +838,48 @@ class App(tk.Tk):
                 fn(*args, **kwargs)
             except Exception:
                 pass
-        self.after(80, self._drain_ui)
+        QTimer.singleShot(80, self._drain_ui)
 
     def set_busy(self, busy, stop_name=None):
         for b in self.start_buttons:
-            b.configure(state=tk.DISABLED if busy else tk.NORMAL)
+            b.setEnabled(not busy)
         for name, b in self.stop_buttons.items():
-            b.configure(state=(tk.NORMAL if (busy and name == stop_name)
-                               else tk.DISABLED))
+            b.setEnabled(bool(busy) and name == stop_name)
+        if getattr(self, "qa_stop_btn", None):
+            self.qa_stop_btn.setEnabled(bool(busy))
 
     def save_config_from_widgets(self):
         c = self.cfg
-        c["project_root"] = self.var_root.get().strip()
-        c["classes_text"] = self.txt_classes.get("1.0", tk.END).strip()
-        c["labelimg_exe"] = self.var_labelimg.get().strip()
-        c["tab1"].update({"video_dir": self.var_video_dir.get().strip(),
-                          "fps": float(self.var_fps.get()),
-                          "dedup_on": bool(self.var_dedup.get()),
-                          "dedup_threshold": float(self.var_dedup_th.get())})
-        c["tab2"].update({"sample_ratio": float(self.var_sample.get()),
-                          "inner_train_ratio": float(self.var_inner.get())})
+        c["project_root"] = self.cb_root.currentText().strip()
+        c["classes_text"] = self.txt_classes.toPlainText().strip()
+        c["labelimg_exe"] = self.ed_labelimg.text().strip()
+        c["tab1"].update({"video_dir": self.ed_video_dir.text().strip(),
+                          "fps": float(self.sp_fps.value()),
+                          "dedup_on": bool(self.ck_dedup.isChecked()),
+                          "dedup_threshold": float(self.sp_dedup_th.value())})
+        c["tab2"].update({"sample_ratio": float(self.sp_sample.value()),
+                          "inner_train_ratio": float(self.sp_inner.value())})
         for key in ("tab4", "tab7"):
-            v = getattr(self, f"{key}_vars", None)
+            v = self._train_vars.get(key)
             if v is None:
                 continue
             adv, _ = self._collect_adv(v)
             c[key].update({
                 "models": self._collect_models(v),
-                "epochs": int(v["epochs"].get()),
-                "imgsz": int(v["imgsz"].get()),
-                "batch": int(v["batch"].get()),
-                "patience": int(v["patience"].get()),
-                "copy_paste": float(v["copy_paste"].get()),
-                "workers": int(v["workers"].get()),
-                "cache_ram": bool(v["cache"].get()),
-                "adv_show": bool(v["adv_show"].get()),
+                "epochs": int(v["epochs"].value()),
+                "imgsz": int(v["imgsz"].value()),
+                "batch": int(v["batch"].value()),
+                "patience": int(v["patience"].value()),
+                "copy_paste": float(v["copy_paste"].value()),
+                "workers": int(v["workers"].value()),
+                "cache_ram": bool(v["cache"].isChecked()),
+                "adv_show": bool(v["adv_show"].isChecked()),
                 "adv": adv})
-        c["tab5"].update({"conf": float(self.var_conf.get())})
-        try:
-            ewr = float(self.var_empty_warn.get())
-        except (ValueError, tk.TclError):
-            ewr = 0.3
-        ewr = min(0.95, max(0.05, ewr))
-        c["tab6"].update({"r_train": float(self.var_rtrain.get()),
-                          "r_val": float(self.var_rval.get()),
-                          "empty_bg": bool(self.var_empty_bg.get()),
+        c["tab5"].update({"conf": float(self.sp_conf.value())})
+        ewr = min(0.95, max(0.05, float(self.sp_empty_warn.value())))
+        c["tab6"].update({"r_train": float(self.sp_rtrain.value()),
+                          "r_val": float(self.sp_rval.value()),
+                          "empty_bg": bool(self.ck_empty_bg.isChecked()),
                           "empty_warn_ratio": ewr})
         # 最近项目历史（去重置顶，最多5个）
         root = c["project_root"]
@@ -703,68 +889,73 @@ class App(tk.Tk):
         if root:
             recents.insert(0, root)
         c["recent_projects"] = recents[:5]
-        self.cb_root["values"] = c["recent_projects"]
+        self.cb_root.blockSignals(True)
+        self.cb_root.clear()
+        self.cb_root.addItems(c["recent_projects"])
+        self.cb_root.setCurrentText(root)
+        self.cb_root.blockSignals(False)
         self.cfg.save()
 
     def _load_config_to_widgets(self):
         c = self.cfg
-        self.var_root.set(c["project_root"])
-        self.cb_root["values"] = c.get("recent_projects", [])
-        self.txt_classes.delete("1.0", tk.END)
-        self.txt_classes.insert(tk.END, c["classes_text"])
-        self.var_labelimg.set(c["labelimg_exe"])
+        self.cb_root.setCurrentText(c["project_root"])
+        self.txt_classes.setPlainText(c["classes_text"])
+        self.ed_labelimg.setText(c["labelimg_exe"])
         t1, t2 = c["tab1"], c["tab2"]
-        self.var_video_dir.set(t1["video_dir"])
-        self.var_fps.set(t1["fps"])
-        self.var_dedup.set(bool(t1.get("dedup_on", False)))
-        self.var_dedup_th.set(t1.get("dedup_threshold", 90))
-        self.var_sample.set(t2["sample_ratio"])
-        self.var_inner.set(t2["inner_train_ratio"])
+        self.ed_video_dir.setText(t1["video_dir"])
+        self.sp_fps.setValue(float(t1["fps"]))
+        self.ck_dedup.setChecked(bool(t1.get("dedup_on", False)))
+        self.sp_dedup_th.setValue(float(t1.get("dedup_threshold", 90)))
+        self.sp_sample.setValue(float(t2["sample_ratio"]))
+        self.sp_inner.setValue(float(t2["inner_train_ratio"]))
         for key in ("tab4", "tab7"):
             t = c.get(key, {})
-            v = getattr(self, f"{key}_vars")
+            v = self._train_vars[key]
             saved = t.get("models", []) or []
-            for m, var in v["model_cbs"]:
-                var.set(m in saved)
-            v["custom"].set(",".join(x for x in saved
-                                     if x not in PRESET_MODELS))
+            for m, ck in v["model_cbs"]:
+                ck.setChecked(m in saved)
+            v["custom"].setText(",".join(x for x in saved
+                                         if x not in PRESET_MODELS))
             for k in ("epochs", "imgsz", "batch", "patience",
                       "copy_paste", "workers"):
-                v[k].set(t.get(k, DEFAULT_CONFIG[key][k]))
-            v["cache"].set(bool(t.get("cache_ram", False)))
-            # 高级选项（旧配置无 adv 字段时用默认空值）
+                v[k].setValue(DEFAULT_CONFIG[key][k])
+            for k in ("epochs", "imgsz", "batch", "patience", "workers"):
+                v[k].setValue(int(t.get(k, DEFAULT_CONFIG[key][k])))
+            v["copy_paste"].setValue(float(t.get("copy_paste",
+                                                 DEFAULT_CONFIG[key]["copy_paste"])))
+            v["cache"].setChecked(bool(t.get("cache_ram", False)))
             adv_cfg = t.get("adv", {}) or {}
-            for k, var in v["adv"].items():
-                var.set(adv_cfg.get(k, ""))
-            v["adv_cos"].set(bool(adv_cfg.get("cos_lr", True)))
-            v["adv_show"].set(bool(t.get("adv_show", False)))
-            self._toggle_adv(key, v["adv_show"].get())
-        self.var_conf.set(c["tab5"]["conf"])
+            for k, ed in v["adv"].items():
+                ed.setText(str(adv_cfg.get(k, "")))
+            v["adv_cos"].setChecked(bool(adv_cfg.get("cos_lr", True)))
+            v["adv_show"].setChecked(bool(t.get("adv_show", False)))
+            self._toggle_adv(key, v["adv_show"].isChecked())
+        self.sp_conf.setValue(float(c["tab5"]["conf"]))
         t6 = c["tab6"]
-        self.var_rtrain.set(t6["r_train"])
-        self.var_rval.set(t6["r_val"])
-        self.var_empty_bg.set(bool(t6.get("empty_bg", False)))
+        self.sp_rtrain.setValue(float(t6["r_train"]))
+        self.sp_rval.setValue(float(t6["r_val"]))
+        self.ck_empty_bg.setChecked(bool(t6.get("empty_bg", False)))
         try:
             ewr = float(t6.get("empty_warn_ratio", 0.3))
         except (TypeError, ValueError):
             ewr = 0.3
         if not (0.05 <= ewr <= 0.95):
             ewr = 0.3
-        self.var_empty_warn.set(ewr)
+        self.sp_empty_warn.setValue(ewr)
         self._update_preview2()
         self._update_preview6()
 
     # 路径派生辅助
     def p_root(self):
-        return self.var_root.get().strip()
+        return self.cb_root.currentText().strip()
 
     def require_root(self):
         root = self.p_root()
         if not root:
-            messagebox.showerror("提示", "请先在顶部填写项目根目录")
+            msg_error(self, "提示", "请先在顶部填写项目根目录")
             return None
         if not os.path.isdir(root):
-            messagebox.showerror("错误", f"项目根目录不存在:\n{root}")
+            msg_error(self, "错误", f"项目根目录不存在:\n{root}")
             return None
         return root
 
@@ -778,12 +969,12 @@ class App(tk.Tk):
         """验证 python_exe 存在且确实装有 ultralytics（结果缓存，避免反复启动子进程）"""
         py = self.cfg["python_exe"]
         if not py or not os.path.isfile(py):
-            messagebox.showerror(
-                "错误", f"Python 解释器不存在:\n{py}\n\n"
-                        "请修改 config.json 的 python_exe，指向装有 ultralytics "
-                        "的 python.exe")
+            msg_error(self, "错误",
+                      f"Python 解释器不存在:\n{py}\n\n"
+                      "请修改 config.json 的 python_exe，指向装有 ultralytics "
+                      "的 python.exe")
             return False
-        if getattr(self, "_py_checked", None) == py:
+        if self._py_checked == py:
             return self._py_ok
         try:
             r = subprocess.run(
@@ -795,157 +986,223 @@ class App(tk.Tk):
             self._py_ok = False
         self._py_checked = py
         if not self._py_ok:
-            messagebox.showerror(
-                "错误", f"该 Python 环境里没有 ultralytics:\n{py}\n\n"
-                        "请修改 config.json 的 python_exe，指向正确的 conda 环境")
+            msg_error(self, "错误",
+                      f"该 Python 环境里没有 ultralytics:\n{py}\n\n"
+                      "请修改 config.json 的 python_exe，指向正确的 conda 环境")
         return self._py_ok
 
     # ---------------- UI 构建 ---------------- #
 
     def _build_ui(self):
-        self.header_frame = ttk.Frame(self, style="Header.TFrame", padding=(10, 8))
-        self.header_frame.pack(side=tk.TOP, fill=tk.X)
+        central = QWidget(self)
+        self.setCentralWidget(central)
+        root_lay = QVBoxLayout(central)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(4)
 
-        title_row = ttk.Frame(self.header_frame, style="Header.TFrame")
-        title_row.pack(fill=tk.X)
-        self.title_label = ttk.Label(title_row, text=APP_TITLE, style="Header.TLabel")
-        self.title_label.pack(side=tk.LEFT)
-        self.badge_label = ttk.Label(title_row, text=APP_VERSION, style="Badge.TLabel")
-        self.badge_label.pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Label(title_row, text="主题", style="Header.Muted.TLabel").pack(
-            side=tk.RIGHT, padx=(8, 0))
-        self.var_theme = tk.StringVar(
-            value=f"{self.pal.get('label', self.theme_mode)} ({self.theme_mode})")
-        self.cb_theme = ttk.Combobox(
-            title_row, textvariable=self.var_theme, width=16, state="readonly",
-            values=ui_theme.theme_display_names())
-        self.cb_theme.pack(side=tk.RIGHT)
-        self.cb_theme.bind("<<ComboboxSelected>>", self.on_theme_combo)
+        # —— 顶栏（Transparent Nav 风格）——
+        header = QFrame()
+        header.setObjectName("header")
+        hlay = QVBoxLayout(header)
+        hlay.setContentsMargins(10, 8, 10, 6)
+        hlay.setSpacing(6)
 
-        self.header_root_frame = ttk.Frame(
-            self.header_frame, style="Header.TFrame", padding=(0, 8, 0, 2))
-        self.header_root_frame.pack(side=tk.TOP, fill=tk.X)
-        top = self.header_root_frame
-        ttk.Label(top, text="项目根目录", style="Header.Muted.TLabel").pack(side=tk.LEFT)
-        self.var_root = tk.StringVar()
-        self.cb_root = ttk.Combobox(top, textvariable=self.var_root, width=58)
-        self.cb_root.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8)
-        ttk.Button(top, text="浏览…", command=self.browse_root).pack(side=tk.LEFT)
-        self.var_root.trace_add("write", lambda *a: self._on_root_changed())
+        title_row = QHBoxLayout()
+        self.title_label = mk_label(header, APP_TITLE, "title")
+        title_row.addWidget(self.title_label)
+        self.badge_label = mk_label(header, APP_VERSION, "badge")
+        title_row.addWidget(self.badge_label)
+        title_row.addStretch(1)
+        title_row.addWidget(mk_label(header, "主题", "muted"))
+        self.cb_theme = QComboBox(header)
+        self.cb_theme.addItems(qt_theme.theme_display_names())
+        self.cb_theme.setCurrentText(
+            f"{self.pal.get('label', self.theme_mode)} ({self.theme_mode})")
+        self.cb_theme.currentTextChanged.connect(self.on_theme_combo)
+        title_row.addWidget(self.cb_theme)
+        hlay.addLayout(title_row)
 
-        self._build_step_indicator(self.header_frame)
+        root_row = QHBoxLayout()
+        root_row.addWidget(mk_label(header, "项目根目录", "muted"))
+        self.cb_root = QComboBox(header)
+        self.cb_root.setEditable(True)
+        self.cb_root.setInsertPolicy(QComboBox.NoInsert)
+        self.cb_root.setMinimumWidth(300)
+        root_row.addWidget(self.cb_root, 1)
+        btn_browse = make_btn(header, "浏览…", on_click=self.browse_root)
+        root_row.addWidget(btn_browse)
+        hlay.addLayout(root_row)
+        self.cb_root.lineEdit().textChanged.connect(
+            lambda *_a: self._on_root_changed())
 
-        nb = ttk.Notebook(self)
-        nb.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=8, pady=(4, 3))
-        self.nb = nb
-        self._build_tab1(nb)
-        self._build_tab2(nb)
-        self._build_tab3(nb)
-        self._make_train_tab(nb, key="tab4", title="④ 第一次训练",
+        hlay.addLayout(self._build_step_indicator(header))
+        root_lay.addWidget(header)
+
+        # —— 分段选择器式页签条（通栏色块，选中项方块）——
+        seg_wrap = QHBoxLayout()
+        seg_wrap.setContentsMargins(10, 2, 10, 2)
+        self.seg_bar = SegmentedBar(STEP_TITLES,
+                                    on_select=lambda i: self._goto_tab(i))
+        seg_wrap.addWidget(self.seg_bar, 1)
+        root_lay.addLayout(seg_wrap)
+
+        # —— 页面大标题（方案04 Page Title：当前页签名放大落内容区顶部）——
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(14, 0, 14, 0)
+        self.page_title = QLabel(STEP_TITLES[0])
+        self.page_title.setProperty("kind", "pagetitle")
+        title_row.addWidget(self.page_title)
+        self.page_badge = QLabel("")
+        title_row.addWidget(self.page_badge)
+        title_row.addStretch(1)
+        self.page_counter = QLabel("第 1 步 / 共 7 步")
+        self.page_counter.setProperty("kind", "muted")
+        title_row.addWidget(self.page_counter)
+        root_lay.addLayout(title_row)
+
+        # —— 快捷操作列 + 页签 ——
+        body = QHBoxLayout()
+        body.setContentsMargins(8, 0, 8, 0)
+        body.setSpacing(6)
+        body.addWidget(self._build_quick_actions())
+        self.nb = QTabWidget()
+        self.nb.tabBar().hide()
+        self.nb.currentChanged.connect(self._on_tab_changed)
+        body.addWidget(self.nb, 1)
+        root_lay.addLayout(body, 1)
+        self._build_tab1()
+        self._build_tab2()
+        self._build_tab3()
+        self._make_train_tab(key="tab4", title="④ 第一次训练",
                              yaml_kind="dataset")
-        self._build_tab5(nb)
-        self._build_tab6(nb)
-        self._make_train_tab(nb, key="tab7", title="⑦ 第二次训练",
+        self._build_tab5()
+        self._build_tab6()
+        self._make_train_tab(key="tab7", title="⑦ 第二次训练",
                              yaml_kind="final_dataset")
 
-        logf = ttk.LabelFrame(self, text="日志", padding=4)
-        logf.pack(side=tk.BOTTOM, fill=tk.BOTH, padx=8, pady=(0, 4))
-        self.logbox = scrolledtext.ScrolledText(logf, height=9, state=tk.DISABLED)
-        self.logbox.pack(fill=tk.BOTH, expand=True)
-        ui_theme.style_logbox(self.logbox, self.pal)
+        # —— 日志 ——
+        logf = QGroupBox("日志")
+        log_lay = QVBoxLayout(logf)
+        self.logbox = QTextEdit()
+        self.logbox.setObjectName("logbox")
+        self.logbox.setReadOnly(True)
+        self.logbox.setMinimumHeight(140)
+        log_lay.addWidget(self.logbox)
+        root_lay.addWidget(logf)
 
-        self.status_var = tk.StringVar(value="空闲")
-        self.status_label = ttk.Label(
-            self, textvariable=self.status_var, anchor="w", style="Status.TLabel")
-        self.status_label.pack(side=tk.BOTTOM, fill=tk.X, padx=0, pady=0)
-        self.progress_var = tk.DoubleVar(value=0.0)
-        self.progress = ttk.Progressbar(
-            self, variable=self.progress_var, maximum=100.0, mode="determinate")
-        self.progress.pack(side=tk.BOTTOM, fill=tk.X, padx=0, pady=0)
+        # —— 进度条 + 状态栏 ——
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setFixedHeight(12)
+        root_lay.addWidget(self.progress)
+        self.status_label = mk_label(central, "空闲", "status")
+        root_lay.addWidget(self.status_label)
         self._progress_mode = None  # ("epoch", cur, total) | ("raw", cur, total) | None
 
-    def _path_row(self, parent, label, var):
-        row = ttk.Frame(parent)
-        row.pack(fill=tk.X, pady=2)
-        ttk.Label(row, text=label, width=14).pack(side=tk.LEFT)
-        ttk.Entry(row, textvariable=var).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=4)
-        ttk.Button(row, text="浏览…",
-                   command=lambda: self._browse_dir(var)).pack(side=tk.LEFT)
+    def _wrap_scroll(self, content):
+        """页签内容包一层滚动区：窗口不够高时滚动而不是压扁控件"""
+        if content.layout() is not None:
+            content.layout().setSizeConstraint(QLayout.SetMinimumSize)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(content)
+        return scroll
 
-    def _browse_dir(self, var):
-        d = filedialog.askdirectory(parent=self, title="选择文件夹")
+    def _path_row(self, parent, label, var_widget, on_browse=None):
+        row = QHBoxLayout()
+        lb = QLabel(label)
+        lb.setFixedWidth(110)
+        row.addWidget(lb)
+        row.addWidget(var_widget, 1)
+        btn = make_btn(parent, "浏览…",
+                       on_click=on_browse or (lambda: self._browse_dir(var_widget)))
+        row.addWidget(btn)
+        return row
+
+    def _browse_dir(self, ed):
+        d = QFileDialog.getExistingDirectory(self, "选择文件夹", ed.text())
         if d:
-            var.set(os.path.normpath(d))
+            ed.setText(os.path.normpath(d))
 
     def browse_root(self):
-        d = filedialog.askdirectory(parent=self, title="选择项目根目录")
+        d = QFileDialog.getExistingDirectory(self, "选择项目根目录",
+                                             self.cb_root.currentText())
         if d:
-            self.var_root.set(os.path.normpath(d))
+            self.cb_root.setCurrentText(os.path.normpath(d))
 
     # ---------- 页签① 视频抽帧 ---------- #
 
-    def _build_tab1(self, parent):
-        f = ttk.Frame(parent, padding=10)
-        parent.add(f, text="① 视频抽帧")
-        lf = ttk.LabelFrame(f, text="输入", padding=8)
-        lf.pack(fill=tk.X)
-        self.var_video_dir = tk.StringVar()
-        self._path_row(lf, "视频文件夹:", self.var_video_dir)
-        row = ttk.Frame(lf)
-        row.pack(fill=tk.X, pady=2)
-        ttk.Label(row, text="每秒抽帧数:", width=14).pack(side=tk.LEFT)
-        self.var_fps = tk.DoubleVar(value=5.0)
-        ttk.Spinbox(row, from_=0.5, to=30, increment=0.5, width=8,
-                    textvariable=self.var_fps).pack(side=tk.LEFT)
+    def _build_tab1(self):
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lf = QGroupBox("输入")
+        gl = QVBoxLayout(lf)
+        self.ed_video_dir = QLineEdit()
+        gl.addLayout(self._path_row(lf, "视频文件夹:", self.ed_video_dir))
 
-        dedup_row = ttk.Frame(lf)
-        dedup_row.pack(fill=tk.X, pady=2)
-        self.var_dedup = tk.BooleanVar(value=False)
-        ttk.Checkbutton(dedup_row, text="相似帧去重（相邻几乎相同的帧自动跳过）",
-                        variable=self.var_dedup).pack(side=tk.LEFT)
-        ttk.Label(dedup_row, text="阈值:").pack(side=tk.LEFT, padx=(10, 2))
-        self.var_dedup_th = tk.DoubleVar(value=90)
-        ttk.Spinbox(dedup_row, from_=50, to=100, increment=5, width=6,
-                    textvariable=self.var_dedup_th).pack(side=tk.LEFT)
-        ttk.Label(dedup_row, text="% (越大越严格，100=仅跳过完全相同)").pack(
-            side=tk.LEFT, padx=4)
+        row = QHBoxLayout()
+        lb = QLabel("每秒抽帧数:")
+        lb.setFixedWidth(110)
+        row.addWidget(lb)
+        self.sp_fps = QDoubleSpinBox()
+        self.sp_fps.setRange(0.5, 30.0)
+        self.sp_fps.setSingleStep(0.5)
+        self.sp_fps.setDecimals(1)
+        self.sp_fps.setValue(5.0)
+        row.addWidget(self.sp_fps)
+        row.addStretch(1)
+        gl.addLayout(row)
 
-        bf = ttk.Frame(f, padding=(0, 8))
-        bf.pack(fill=tk.X)
-        self.btn_extract = self._make_btn(bf, "开始抽帧 ▶", kind="primary",
-                                      command=self.on_extract)
-        self.btn_extract.pack(side=tk.LEFT)
+        dedup_row = QHBoxLayout()
+        self.ck_dedup = QCheckBox("相似帧去重（相邻几乎相同的帧自动跳过）")
+        dedup_row.addWidget(self.ck_dedup)
+        dedup_row.addWidget(QLabel("阈值:"))
+        self.sp_dedup_th = QDoubleSpinBox()
+        self.sp_dedup_th.setRange(50, 100)
+        self.sp_dedup_th.setSingleStep(5)
+        self.sp_dedup_th.setDecimals(0)
+        self.sp_dedup_th.setValue(90)
+        dedup_row.addWidget(self.sp_dedup_th)
+        dedup_row.addWidget(QLabel("% (越大越严格，100=仅跳过完全相同)"))
+        dedup_row.addStretch(1)
+        gl.addLayout(dedup_row)
+        lay.addWidget(lf)
+
+        bf = QHBoxLayout()
+        self.btn_extract = make_btn(f, "开始抽帧 ▶", "primary", self.on_extract)
+        bf.addWidget(self.btn_extract)
         self.start_buttons.append(self.btn_extract)
-        self.btn_stop_extract = self._make_btn(bf, "■ 停止", kind="danger", state=tk.DISABLED,
-                                           command=self.runner.stop)
-        self.btn_stop_extract.pack(side=tk.LEFT, padx=6)
+        self.btn_stop_extract = make_btn(f, "■ 停止", "danger", self.runner.stop)
+        self.btn_stop_extract.setEnabled(False)
+        bf.addWidget(self.btn_stop_extract)
         self.stop_buttons["extract"] = self.btn_stop_extract
+        bf.addStretch(1)
+        lay.addLayout(bf)
 
         tip = ("说明：支持 mp4/avi/mov/mkv/flv/wmv；输出到 <项目根>/images_all，"
                "命名 <视频名>_00001.jpg。\n剩余的图片将留在 images_all 供步骤⑤预测。")
-        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
-                  justify=tk.LEFT).pack(anchor=tk.W, pady=6)
+        lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
+        lay.addStretch(1)
+        self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[0])
 
     def on_extract(self):
         root = self.require_root()
         if root is None:
             return
-        video_dir = self.var_video_dir.get().strip()
+        video_dir = self.ed_video_dir.text().strip()
         if not video_dir or not os.path.isdir(video_dir):
-            messagebox.showerror("错误", f"视频文件夹不存在:\n{video_dir}")
+            msg_error(self, "错误", f"视频文件夹不存在:\n{video_dir}")
             return
-        try:
-            fps = float(self.var_fps.get())
-        except (ValueError, tk.TclError):
-            messagebox.showerror("错误", "每秒抽帧数不合法")
-            return
+        fps = float(self.sp_fps.value())
         out_dir = os.path.join(root, "images_all")
         self.save_config_from_widgets()
-        self.status_var.set("正在抽帧…")
+        self.status_label.setText("正在抽帧…")
         self.set_busy(True, "extract")
-        dedup = bool(self.var_dedup.get())
-        dedup_txt = f"，去重阈值{self.var_dedup_th.get():g}%" if dedup else ""
+        dedup = bool(self.ck_dedup.isChecked())
+        dedup_txt = f"，去重阈值{self.sp_dedup_th.value():g}%" if dedup else ""
         self.log(f"▶ 开始抽帧: {video_dir} @ {fps}帧/秒{dedup_txt} → {out_dir}")
         cmd = [self.cfg["python_exe"],
                os.path.join(APP_DIR, "tool_core.py"),
@@ -953,57 +1210,73 @@ class App(tk.Tk):
                "--out_dir", out_dir, "--fps", str(fps)]
         if dedup:
             cmd += ["--dedup", "1",
-                    "--dedup_threshold", str(self.var_dedup_th.get())]
+                    "--dedup_threshold", str(self.sp_dedup_th.value())]
         self.runner.start(cmd, desc="抽帧")
 
     # ---------- 页签② 抽取20% ---------- #
 
-    def _build_tab2(self, parent):
-        f = ttk.Frame(parent, padding=10)
-        parent.add(f, text="② 抽取20%")
-        lf = ttk.LabelFrame(f, text="比例设置", padding=8)
-        lf.pack(fill=tk.X)
+    def _build_tab2(self):
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lf = QGroupBox("比例设置")
+        gl = QVBoxLayout(lf)
 
-        row1 = ttk.Frame(lf)
-        row1.pack(fill=tk.X, pady=2)
-        ttk.Label(row1, text="抽取比例:", width=14).pack(side=tk.LEFT)
-        self.var_sample = tk.DoubleVar(value=0.2)
-        ttk.Spinbox(row1, from_=0.05, to=0.5, increment=0.05, width=8,
-                    textvariable=self.var_sample).pack(side=tk.LEFT)
-        ttk.Label(row1, text="(从 images_all 中随机抽取并移动)").pack(
-            side=tk.LEFT, padx=6)
+        row1 = QHBoxLayout()
+        lb = QLabel("抽取比例:")
+        lb.setFixedWidth(110)
+        row1.addWidget(lb)
+        self.sp_sample = QDoubleSpinBox()
+        self.sp_sample.setRange(0.05, 0.5)
+        self.sp_sample.setSingleStep(0.05)
+        self.sp_sample.setDecimals(2)
+        self.sp_sample.setValue(0.2)
+        row1.addWidget(self.sp_sample)
+        row1.addWidget(QLabel("(从 images_all 中随机抽取并移动)"))
+        row1.addStretch(1)
+        gl.addLayout(row1)
 
-        row2 = ttk.Frame(lf)
-        row2.pack(fill=tk.X, pady=2)
-        ttk.Label(row2, text="内部 train 占比:", width=14).pack(side=tk.LEFT)
-        self.var_inner = tk.DoubleVar(value=0.7)
-        ttk.Spinbox(row2, from_=0.5, to=0.95, increment=0.05, width=8,
-                    textvariable=self.var_inner).pack(side=tk.LEFT)
-        ttk.Label(row2, text="(其余给 val)").pack(side=tk.LEFT, padx=6)
+        row2 = QHBoxLayout()
+        lb = QLabel("内部 train 占比:")
+        lb.setFixedWidth(110)
+        row2.addWidget(lb)
+        self.sp_inner = QDoubleSpinBox()
+        self.sp_inner.setRange(0.5, 0.95)
+        self.sp_inner.setSingleStep(0.05)
+        self.sp_inner.setDecimals(2)
+        self.sp_inner.setValue(0.7)
+        row2.addWidget(self.sp_inner)
+        row2.addWidget(QLabel("(其余给 val)"))
+        row2.addStretch(1)
+        gl.addLayout(row2)
+        lay.addWidget(lf)
 
-        cf = ttk.LabelFrame(f, text="类别名 (每行一个)", padding=8)
-        cf.pack(fill=tk.X, pady=8)
-        self.txt_classes = tk.Text(cf, height=4)
-        self.txt_classes.pack(fill=tk.X)
+        cf = QGroupBox("类别名 (每行一个)")
+        cl = QVBoxLayout(cf)
+        self.txt_classes = QPlainTextEdit()
+        self.txt_classes.setFixedHeight(90)
+        cl.addWidget(self.txt_classes)
+        lay.addWidget(cf)
 
-        bf = ttk.Frame(f, padding=(0, 4))
-        bf.pack(fill=tk.X)
-        self.btn_move20 = self._make_btn(bf, "执行抽取 ▶", kind="primary",
-                                     command=self.on_move20)
-        self.btn_move20.pack(side=tk.LEFT)
+        bf = QHBoxLayout()
+        self.btn_move20 = make_btn(f, "执行抽取 ▶", "primary", self.on_move20)
+        bf.addWidget(self.btn_move20)
         self.start_buttons.append(self.btn_move20)
+        bf.addStretch(1)
+        lay.addLayout(bf)
 
-        self.var_preview2 = tk.StringVar(value="（完成抽帧后自动显示预计抽取数量）")
-        ttk.Label(f, textvariable=self.var_preview2, style="Info.TLabel",
-                  wraplength=800, justify=tk.LEFT).pack(anchor=tk.W, pady=2)
-        self.var_sample.trace_add("write", lambda *a: self._update_preview2())
-        self.var_inner.trace_add("write", lambda *a: self._update_preview2())
+        self.lb_preview2 = mk_label(
+            f, "（完成抽帧后自动显示预计抽取数量）", "info", word_wrap=True)
+        lay.addWidget(self.lb_preview2)
+        self.sp_sample.valueChanged.connect(self._update_preview2)
+        self.sp_inner.valueChanged.connect(self._update_preview2)
 
         tip = ("说明：从 <项目根>/images_all 随机移动抽取比例的图片到 "
                "<项目根>/dataset/images/{train,val}，并创建 labels 文件夹与 classes.txt。\n"
                "重复执行会被拒绝（防止两批混合）；如需重来请先清空 dataset 文件夹。")
-        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
-                  justify=tk.LEFT).pack(anchor=tk.W, pady=6)
+        lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
+        lay.addStretch(1)
+        self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[1])
 
     def on_move20(self):
         root = self.require_root()
@@ -1013,29 +1286,29 @@ class App(tk.Tk):
         ds = os.path.join(root, "dataset")
         n_imgs = len(core.list_images(imgs_all)) if os.path.isdir(imgs_all) else 0
         if not n_imgs:
-            messagebox.showerror("错误", f"来源目录没有图片:\n{imgs_all}\n\n"
-                                         "请先完成步骤①抽帧")
+            msg_error(self, "错误", f"来源目录没有图片:\n{imgs_all}\n\n"
+                                    "请先完成步骤①抽帧")
             return
-        sample = float(self.var_sample.get())
-        inner = float(self.var_inner.get())
+        sample = float(self.sp_sample.value())
+        inner = float(self.sp_inner.value())
         classes = [ln.strip() for ln in
-                   self.txt_classes.get("1.0", tk.END).splitlines() if ln.strip()]
+                   self.txt_classes.toPlainText().splitlines() if ln.strip()]
         if not classes:
-            messagebox.showerror("错误", "类别名为空，至少填写一个类别")
+            msg_error(self, "错误", "类别名为空，至少填写一个类别")
             return
         sampled = max(1, int(n_imgs * sample))
         train_n = max(1, int(sampled * inner))
         val_n = sampled - train_n
 
-        if not messagebox.askyesno(
-                "确认抽取",
+        if not msg_yesno(
+                self, "确认抽取",
                 f"将随机【移动】 {sampled} 张图片 (共{n_imgs}张):\n"
                 f"  → dataset/images/train : {train_n} 张\n"
                 f"  → dataset/images/val   : {val_n} 张\n"
                 f"  剩余 {n_imgs - sampled} 张留在 images_all\n\n确定执行？"):
             return
         self.save_config_from_widgets()
-        self.status_var.set("正在抽取…")
+        self.status_label.setText("正在抽取…")
         self.set_busy(True)
         self.log(f"▶ 抽取: {imgs_all} → {ds}")
 
@@ -1060,7 +1333,7 @@ class App(tk.Tk):
 
     def _finish_light(self, code, what):
         self.set_busy(False)
-        self.status_var.set("空闲")
+        self.status_label.setText("空闲")
         if code == 0:
             self.log(f"✔ {what}完成")
         else:
@@ -1069,62 +1342,63 @@ class App(tk.Tk):
 
     # ---------- 页签③ 启动标注 ---------- #
 
-    def _build_tab3(self, parent):
-        f = ttk.Frame(parent, padding=10)
-        parent.add(f, text="③ 启动标注")
-        lf = ttk.LabelFrame(f, text="labelImg 路径", padding=8)
-        lf.pack(fill=tk.X)
-        self.var_labelimg = tk.StringVar()
-        self._path_row(lf, "labelImg路径:", self.var_labelimg)
-        ttk.Button(lf, text="自动检测路径",
-                   command=self.on_detect_labelimg).pack(anchor=tk.W, pady=2)
+    def _build_tab3(self):
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lf = QGroupBox("labelImg 路径")
+        gl = QVBoxLayout(lf)
+        self.ed_labelimg = QLineEdit()
+        gl.addLayout(self._path_row(lf, "labelImg路径:", self.ed_labelimg))
+        btn_detect = make_btn(lf, "自动检测路径", on_click=self.on_detect_labelimg)
+        gl.addWidget(btn_detect, 0, Qt.AlignLeft)
+        lay.addWidget(lf)
 
-        bf = ttk.LabelFrame(f, text="打开标注", padding=8)
-        bf.pack(fill=tk.X, pady=8)
-        self.btn_lbl_train = self._make_btn(bf, "打开 train 标注 ▶", kind="primary",
-                                        command=lambda: self.on_labelimg("train"))
-        self.btn_lbl_train.pack(side=tk.LEFT, padx=(0, 8))
+        bf = QGroupBox("打开标注")
+        bl = QHBoxLayout(bf)
+        self.btn_lbl_train = make_btn(bf, "打开 train 标注 ▶", "primary",
+                                      lambda: self.on_labelimg("train"))
+        bl.addWidget(self.btn_lbl_train)
         self.start_buttons.append(self.btn_lbl_train)
-        self.btn_lbl_val = self._make_btn(bf, "打开 val 标注 ▶", kind="primary",
-                                      command=lambda: self.on_labelimg("val"))
-        self.btn_lbl_val.pack(side=tk.LEFT)
+        self.btn_lbl_val = make_btn(bf, "打开 val 标注 ▶", "primary",
+                                    lambda: self.on_labelimg("val"))
+        bl.addWidget(self.btn_lbl_val)
         self.start_buttons.append(self.btn_lbl_val)
+        bl.addStretch(1)
+        lay.addWidget(bf)
 
         tip = ("说明：labelImg 会自动加载对应图片目录和 classes.txt，标签保存在同级 labels 目录。\n"
                "标注完成后进入步骤④第一次训练。")
-        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
-                  justify=tk.LEFT).pack(anchor=tk.W, pady=6)
+        lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
+        lay.addStretch(1)
+        self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[2])
 
-    def _browse_custom_models(self, var):
+    def _browse_custom_models(self, ed):
         """浏览选择本地模型权重文件，追加到自定义输入框（逗号分隔、自动去重）"""
-        paths = filedialog.askopenfilename(
-            parent=self, title="选择模型权重文件",
-            filetypes=[("PyTorch 权重", "*.pt"), ("ONNX 模型", "*.onnx"),
-                       ("所有文件", "*.*")],
-            multiple=True)
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择模型权重文件", "",
+            "PyTorch 权重 (*.pt);;ONNX 模型 (*.onnx);;所有文件 (*.*)")
         if not paths:
             return
-        if isinstance(paths, str):
-            paths = self.tk.splitlist(paths)
-        cur = [x.strip() for x in var.get().split(",") if x.strip()]
+        cur = [x.strip() for x in ed.text().split(",") if x.strip()]
         for p in paths:
             p = os.path.normpath(p)
             if p not in cur:
                 cur.append(p)
-        var.set(", ".join(cur))
+        ed.setText(", ".join(cur))
 
     def _resolve_labelimg(self):
-        exe = self.var_labelimg.get().strip()
+        exe = self.ed_labelimg.text().strip()
         found = core.find_labelimg_exe(exe or None)
         if found:
             if found != exe:
-                self.var_labelimg.set(found)
+                self.ed_labelimg.setText(found)
                 self.cfg["labelimg_exe"] = found
             return found
-        d = filedialog.askopenfilename(parent=self, title="选择 labelImg.exe",
-                                       filetypes=[("可执行文件", "*.exe")])
+        d, _ = QFileDialog.getOpenFileName(self, "选择 labelImg.exe", "",
+                                           "可执行文件 (*.exe)")
         if d:
-            self.var_labelimg.set(os.path.normpath(d))
+            self.ed_labelimg.setText(os.path.normpath(d))
             self.cfg["labelimg_exe"] = os.path.normpath(d)
             return os.path.normpath(d)
         return None
@@ -1134,7 +1408,7 @@ class App(tk.Tk):
         if found:
             self.cfg.save()
             self.log(f"labelImg 路径: {found}")
-            messagebox.showinfo("成功", f"已定位 labelImg:\n{found}")
+            msg_info(self, "成功", f"已定位 labelImg:\n{found}")
 
     def _launch_labelimg(self, img_dir, lbl_dir, classes_txt, tag):
         found = self._resolve_labelimg()
@@ -1142,9 +1416,9 @@ class App(tk.Tk):
             return
         if not os.path.isfile(classes_txt):
             names = [ln.strip() for ln in
-                     self.txt_classes.get("1.0", tk.END).splitlines() if ln.strip()]
+                     self.txt_classes.toPlainText().splitlines() if ln.strip()]
             if not names:
-                messagebox.showerror("错误", "类别名为空且找不到 classes.txt")
+                msg_error(self, "错误", "类别名为空且找不到 classes.txt")
                 return
             os.makedirs(os.path.dirname(classes_txt), exist_ok=True)
             with open(classes_txt, "w", encoding="utf-8") as fo:
@@ -1165,7 +1439,7 @@ class App(tk.Tk):
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.log(f"▶ 已启动 labelImg ({tag}): {img_dir}")
         except Exception as e:
-            messagebox.showerror("启动失败", f"无法启动 labelImg:\n{e}")
+            msg_error(self, "启动失败", f"无法启动 labelImg:\n{e}")
 
     def on_labelimg(self, split):
         root = self.require_root()
@@ -1175,163 +1449,179 @@ class App(tk.Tk):
         lbl_dir = os.path.join(root, "dataset", "labels", split)
         classes_txt = os.path.join(root, "dataset", "classes.txt")
         if not os.path.isdir(img_dir):
-            messagebox.showerror("错误", f"图片目录不存在:\n{img_dir}\n\n"
-                                         "请先完成步骤①②")
+            msg_error(self, "错误", f"图片目录不存在:\n{img_dir}\n\n"
+                                    "请先完成步骤①②")
             return
         self._launch_labelimg(img_dir, lbl_dir, classes_txt, split)
 
     # ---------- 训练页签工厂 (④/⑦共用) ---------- #
 
-    def _make_train_tab(self, parent, key, title, yaml_kind):
-        f = ttk.Frame(parent, padding=10)
-        parent.add(f, text=title)
-        lf = ttk.LabelFrame(f, text="训练参数", padding=8)
-        lf.pack(fill=tk.X)
+    def _make_train_tab(self, key, title, yaml_kind):
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lf = QGroupBox("训练参数")
+        gl = QVBoxLayout(lf)
 
-        row0 = ttk.Frame(lf)
-        row0.pack(fill=tk.X, pady=2)
-        ttk.Label(row0, text="模型(可多选):", width=14).pack(side=tk.LEFT)
+        row0 = QHBoxLayout()
+        lb = QLabel("模型(可多选):")
+        lb.setFixedWidth(110)
+        row0.addWidget(lb)
         model_cbs = []
         for m in PRESET_MODELS:
-            var = tk.BooleanVar(value=False)
-            cb = ttk.Checkbutton(row0, text=m.replace(".pt", ""),
-                                 variable=var)
-            cb.pack(side=tk.LEFT, padx=3)
-            model_cbs.append((m, var))
-        row_custom = ttk.Frame(lf)
-        row_custom.pack(fill=tk.X, pady=2)
-        ttk.Label(row_custom, text="自定义:", width=14).pack(side=tk.LEFT)
-        var_custom = tk.StringVar()
-        ttk.Entry(row_custom, textvariable=var_custom, width=30).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Button(row_custom, text="浏览…",
-                   command=lambda: self._browse_custom_models(var_custom)).pack(
-            side=tk.LEFT, padx=(0, 6))
-        ttk.Label(row_custom, text="(逗号分隔，可填本地路径,如 D:/xx/best.pt)",
-                  style="Muted.TLabel").pack(side=tk.LEFT)
+            ck = QCheckBox(m.replace(".pt", ""))
+            row0.addWidget(ck)
+            model_cbs.append((m, ck))
+        row0.addStretch(1)
+        gl.addLayout(row0)
 
-        grid = ttk.Frame(lf)
-        grid.pack(fill=tk.X, pady=4)
+        row_custom = QHBoxLayout()
+        lb = QLabel("自定义:")
+        lb.setFixedWidth(110)
+        row_custom.addWidget(lb)
+        var_custom = QLineEdit()
+        var_custom.setMinimumWidth(260)
+        row_custom.addWidget(var_custom)
+        btn_bm = make_btn(lf, "浏览…",
+                          lambda: self._browse_custom_models(var_custom))
+        row_custom.addWidget(btn_bm)
+        row_custom.addWidget(QLabel("(逗号分隔，可填本地路径,如 D:/xx/best.pt)"))
+        row_custom.addStretch(1)
+        gl.addLayout(row_custom)
 
-        def add_spin(label, var, frm, to, inc, col, row_):
-            ttk.Label(grid, text=label).grid(column=col, row=row_,
-                                             sticky=tk.E, padx=2, pady=2)
-            ttk.Spinbox(grid, from_=frm, to=to, increment=inc, width=8,
-                        textvariable=var).grid(column=col + 1, row=row_,
-                                               padx=2, pady=2)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
 
-        v_epochs = tk.IntVar(value=300)
-        v_imgsz = tk.IntVar(value=224)
-        v_batch = tk.IntVar(value=32)
-        v_patience = tk.IntVar(value=50)
-        v_cp = tk.DoubleVar(value=0.3)
-        v_workers = tk.IntVar(value=2)
-        add_spin("epochs:", v_epochs, 1, 2000, 10, 0, 0)
-        add_spin("imgsz:", v_imgsz, 32, 1536, 32, 2, 0)
-        add_spin("batch:", v_batch, 1, 256, 1, 4, 0)
-        add_spin("patience:", v_patience, 0, 1000, 5, 0, 1)
-        add_spin("copy_paste:", v_cp, 0.0, 1.0, 0.05, 2, 1)
-        add_spin("workers:", v_workers, 0, 16, 1, 4, 1)
+        def add_spin(label, widget, col, row_):
+            lb = QLabel(label)
+            lb.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            grid.addWidget(lb, row_, col)
+            grid.addWidget(widget, row_, col + 1)
 
-        cache_row = ttk.Frame(lf)
-        cache_row.pack(fill=tk.X, pady=2)
-        v_cache = tk.BooleanVar(value=False)
-        ttk.Checkbutton(cache_row, text="启用 cache=ram（更快，但数据集大时可能内存不足）",
-                        variable=v_cache).pack(side=tk.LEFT)
+        v_epochs = QSpinBox()
+        v_epochs.setRange(1, 2000)
+        v_epochs.setSingleStep(10)
+        v_epochs.setValue(300)
+        v_imgsz = QSpinBox()
+        v_imgsz.setRange(32, 1536)
+        v_imgsz.setSingleStep(32)
+        v_imgsz.setValue(224)
+        v_batch = QSpinBox()
+        v_batch.setRange(1, 256)
+        v_batch.setValue(32)
+        v_patience = QSpinBox()
+        v_patience.setRange(0, 1000)
+        v_patience.setSingleStep(5)
+        v_patience.setValue(50)
+        v_cp = QDoubleSpinBox()
+        v_cp.setRange(0.0, 1.0)
+        v_cp.setSingleStep(0.05)
+        v_cp.setDecimals(2)
+        v_cp.setValue(0.3)
+        v_workers = QSpinBox()
+        v_workers.setRange(0, 16)
+        v_workers.setValue(2)
+        add_spin("epochs:", v_epochs, 0, 0)
+        add_spin("imgsz:", v_imgsz, 2, 0)
+        add_spin("batch:", v_batch, 4, 0)
+        add_spin("patience:", v_patience, 0, 1)
+        add_spin("copy_paste:", v_cp, 2, 1)
+        add_spin("workers:", v_workers, 4, 1)
+        gl.addLayout(grid)
+
+        cache_row = QHBoxLayout()
+        v_cache = QCheckBox("启用 cache=ram（更快，但数据集大时可能内存不足）")
+        cache_row.addWidget(v_cache)
+        cache_row.addStretch(1)
+        gl.addLayout(cache_row)
 
         # —— 高级选项（默认收起，展开可调学习率/增强/设备等，留空=用默认）——
-        # holder 固定占位，展开/收起只动内部，不影响页签其他区域布局
-        adv_holder = ttk.Frame(lf)
-        adv_holder.pack(fill=tk.X, pady=(4, 0))
-        var_adv_show = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            adv_holder,
-            text="☰ 高级选项（学习率/数据增强/设备等，留空使用默认值）",
-            variable=var_adv_show,
-            command=lambda: self._toggle_adv(key, var_adv_show.get())
-        ).pack(anchor=tk.W)
-        adv_frame = ttk.LabelFrame(adv_holder,
-                                   text="高级参数（留空 = 使用 ultralytics 默认值）",
-                                   padding=6)
-        adv_grid = ttk.Frame(adv_frame)
-        adv_grid.pack(fill=tk.X)
-
-        def add_adv(key, label, tip):
-            var = tk.StringVar()
-            row = ttk.Frame(adv_grid)
-            ttk.Label(row, text=label, width=16).pack(side=tk.LEFT)
-            ttk.Entry(row, textvariable=var, width=12).pack(side=tk.LEFT)
-            # ❓ 悬停查看详细说明 (v3.1)
-            q = ttk.Label(row, text="❓", style="Info.TLabel",
-                          cursor="question_arrow")
-            q.pack(side=tk.LEFT, padx=(4, 0))
-            Tooltip(q, ADV_DESCRIPTIONS.get(key, ""))
-            ttk.Label(row, text=tip, style="Muted.TLabel").pack(
-                side=tk.LEFT, padx=4)
-            row.pack(fill=tk.X, pady=1)
-            return var
+        var_adv_show = QCheckBox(
+            "☰ 高级选项（学习率/数据增强/设备等，留空使用默认值）")
+        gl.addWidget(var_adv_show)
+        adv_frame = QGroupBox("高级参数（留空 = 使用 ultralytics 默认值）")
+        adv_grid = QGridLayout(adv_frame)
+        adv_grid.setVerticalSpacing(3)
 
         adv_vars = {}
-        adv_vars["lr0"] = add_adv("lr0", "lr0 初始学习率:", "默认 0.01")
-        adv_vars["lrf"] = add_adv("lrf", "lrf 终值学习率:", "默认 0.01")
-        adv_vars["weight_decay"] = add_adv("weight_decay", "weight_decay:",
-                                           "权重衰减, 默认 0.0005")
-        adv_vars["mosaic"] = add_adv("mosaic", "mosaic:", "马赛克增强 0~1, 默认 1.0")
-        adv_vars["fliplr"] = add_adv("fliplr", "fliplr:", "水平翻转概率, 默认 0.5")
-        adv_vars["degrees"] = add_adv("degrees", "degrees:", "随机旋转角度, 默认 0.0")
-        adv_vars["device"] = add_adv("device", "device 设备:",
-                                     "GPU编号如 0 / 0,1, 留空自动")
-        adv_vars["seed"] = add_adv("seed", "seed 随机种子:", "默认 0")
 
-        adv_cos_row = ttk.Frame(adv_grid)
-        adv_cos = tk.BooleanVar(value=True)
-        ttk.Checkbutton(adv_cos_row, text="cos_lr 余弦退火调度 (默认开启)",
-                        variable=adv_cos).pack(side=tk.LEFT)
-        adv_cos_row.pack(fill=tk.X, pady=1)
-        self._adv_frames[key] = (adv_frame, var_adv_show)
+        def add_adv(adv_key, label, tip, row_):
+            var = QLineEdit()
+            var.setFixedWidth(120)
+            lb = QLabel(label)
+            lb.setFixedWidth(140)
+            lb.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            adv_grid.addWidget(lb, row_, 0)
+            adv_grid.addWidget(var, row_, 1)
+            q = QLabel("❓")
+            q.setProperty("kind", "info")
+            q.setCursor(Qt.WhatsThisCursor)
+            q.setToolTip(ADV_DESCRIPTIONS.get(adv_key, ""))
+            adv_grid.addWidget(q, row_, 2)
+            adv_grid.addWidget(mk_label(adv_frame, tip, "muted"), row_, 3)
+            adv_vars[adv_key] = var
 
-        yrow = ttk.Frame(lf)
-        yrow.pack(fill=tk.X, pady=2)
-        ttk.Label(yrow, text="数据集配置:").pack(side=tk.LEFT)
-        var_yaml = tk.StringVar(value="")
-        ttk.Label(yrow, textvariable=var_yaml, style="Info.TLabel",
-                  wraplength=650).pack(side=tk.LEFT, padx=4)
+        add_adv("lr0", "lr0 初始学习率:", "默认 0.01", 0)
+        add_adv("lrf", "lrf 终值学习率:", "默认 0.01", 1)
+        add_adv("weight_decay", "weight_decay:", "权重衰减, 默认 0.0005", 2)
+        add_adv("mosaic", "mosaic:", "马赛克增强 0~1, 默认 1.0", 3)
+        add_adv("fliplr", "fliplr:", "水平翻转概率, 默认 0.5", 4)
+        add_adv("degrees", "degrees:", "随机旋转角度, 默认 0.0", 5)
+        add_adv("device", "device 设备:", "GPU编号如 0 / 0,1, 留空自动", 6)
+        add_adv("seed", "seed 随机种子:", "默认 0", 7)
+        adv_cos = QCheckBox("cos_lr 余弦退火调度 (默认开启)")
+        adv_cos.setChecked(True)
+        adv_grid.addWidget(adv_cos, 8, 0, 1, 4)
+        gl.addWidget(adv_frame)
+        var_adv_show.toggled.connect(
+            lambda on, k=key: self._toggle_adv(k, on))
+        adv_frame.hide()
 
-        bf = ttk.Frame(f, padding=(0, 8))
-        bf.pack(fill=tk.X)
-        btn_start = self._make_btn(bf, "开始训练 ▶", kind="primary")
-        btn_start.pack(side=tk.LEFT)
-        btn_stop = self._make_btn(bf, "■ 停止训练", kind="danger", state=tk.DISABLED)
-        btn_stop.pack(side=tk.LEFT, padx=6)
-        btn_open = ttk.Button(bf, text="打开结果文件夹",
-                              command=lambda: self.open_result_dir())
-        btn_open.pack(side=tk.RIGHT)
+        yrow = QHBoxLayout()
+        yrow.addWidget(QLabel("数据集配置:"))
+        var_yaml = QLabel("")
+        var_yaml.setProperty("kind", "info")
+        var_yaml.setWordWrap(True)
+        yrow.addWidget(var_yaml, 1)
+        gl.addLayout(yrow)
+        lay.addWidget(lf)
+
+        bf = QHBoxLayout()
+        btn_start = make_btn(f, "开始训练 ▶", "primary")
+        btn_start.clicked.connect(lambda: self.on_train(key))
+        bf.addWidget(btn_start)
         self.start_buttons.append(btn_start)
-        btn_stop.configure(command=self.runner.stop)
+        btn_stop = make_btn(f, "■ 停止训练", "danger", self.runner.stop)
+        btn_stop.setEnabled(False)
+        bf.addWidget(btn_stop)
         self.stop_buttons[key] = btn_stop
+        bf.addStretch(1)
+        btn_open = make_btn(f, "打开结果文件夹", on_click=self.open_result_dir)
+        bf.addWidget(btn_open)
+        lay.addLayout(bf)
+        lay.addStretch(1)
 
-        setattr(self, f"{key}_vars", {
+        self._train_vars[key] = {
             "model_cbs": model_cbs, "custom": var_custom,
             "epochs": v_epochs, "imgsz": v_imgsz,
             "batch": v_batch, "patience": v_patience, "copy_paste": v_cp,
             "workers": v_workers, "cache": v_cache, "yaml": var_yaml,
-            "adv_show": var_adv_show, "adv": adv_vars, "adv_cos": adv_cos})
-        btn_start.configure(command=lambda: self.on_train(key))
+            "adv_show": var_adv_show, "adv": adv_vars, "adv_cos": adv_cos,
+            "adv_frame": adv_frame}
         self.train_tabs_meta[key] = yaml_kind
+        self.nb.addTab(self._wrap_scroll(f), title)
 
     def _toggle_adv(self, key, show):
         """高级选项区 展开/收起"""
-        adv_frame, _ = self._adv_frames[key]
-        if show:
-            adv_frame.pack(fill=tk.X, pady=(4, 0))
-        else:
-            adv_frame.pack_forget()
+        v = self._train_vars.get(key)
+        if v and "adv_frame" in v:
+            v["adv_frame"].setVisible(bool(show))
 
     def _collect_adv(self, v):
         """收集高级参数 dict；数值留空=不传(用默认)，填了才带上。返回 (adv, 错误信息)"""
         adv = {}
-        for k, var in v["adv"].items():
-            s = var.get().strip()
+        for k, ed in v["adv"].items():
+            s = ed.text().strip()
             if not s:
                 continue
             try:
@@ -1343,10 +1633,7 @@ class App(tk.Tk):
                     adv[k] = float(s)
             except ValueError:
                 return None, f"{k} 不是合法数值: {s}"
-        if v["adv_cos"].get():
-            adv["cos_lr"] = True
-        else:
-            adv["cos_lr"] = False
+        adv["cos_lr"] = bool(v["adv_cos"].isChecked())
         return adv, None
 
     def _adv_cmd_args(self, adv):
@@ -1364,8 +1651,8 @@ class App(tk.Tk):
 
     def _collect_models(self, v):
         """收集勾选的预设模型 + 自定义输入，去重保序"""
-        models = [m for m, var in v["model_cbs"] if var.get()]
-        for x in v["custom"].get().split(","):
+        models = [m for m, ck in v["model_cbs"] if ck.isChecked()]
+        for x in v["custom"].text().split(","):
             x = x.strip()
             if x and x not in models:
                 models.append(x)
@@ -1381,7 +1668,7 @@ class App(tk.Tk):
 
     def refresh_yaml_labels(self):
         for key in self.train_tabs_meta:
-            getattr(self, f"{key}_vars")["yaml"].set(
+            self._train_vars[key]["yaml"].setText(
                 self._yaml_path_for(self.train_tabs_meta[key]))
 
     def _on_root_changed(self):
@@ -1393,24 +1680,24 @@ class App(tk.Tk):
 
     # —— 数量实时预览 ——
 
-    def _update_preview2(self):
+    def _update_preview2(self, *_a):
         root = self.p_root()
         if not root or not os.path.isdir(os.path.join(root, "images_all")):
-            self.var_preview2.set("（完成抽帧后自动显示预计抽取数量）")
+            self.lb_preview2.setText("（完成抽帧后自动显示预计抽取数量）")
             return
         n = len(core.list_images(os.path.join(root, "images_all")))
-        sample = float(self.var_sample.get())
-        inner = float(self.var_inner.get())
+        sample = float(self.sp_sample.value())
+        inner = float(self.sp_inner.value())
         s = max(1, int(n * sample))
         t = max(1, int(s * inner))
-        self.var_preview2.set(
+        self.lb_preview2.setText(
             f"当前 images_all 共 {n} 张 → 预计抽取 {s} 张"
             f"（train {t} / val {s - t}，剩余 {n - s} 张留待预测）")
 
-    def _update_preview6(self):
+    def _update_preview6(self, *_a):
         root = self.p_root()
         if not root:
-            self.var_preview6.set("")
+            self.lb_preview6.setText("")
             return
         imgs = os.path.join(root, "images_all")
         lbls = os.path.join(root, "rest_labels")
@@ -1418,10 +1705,10 @@ class App(tk.Tk):
         pairs, missing = ([], [])
         if n:
             pairs, missing = core.pair_images_labels(imgs, lbls)
-        rt, rv = float(self.var_rtrain.get()), float(self.var_rval.get())
+        rt, rv = float(self.sp_rtrain.value()), float(self.sp_rval.value())
         total = len(pairs)
         tr, va = int(total * rt), int(total * rv)
-        self.var_preview6.set(
+        self.lb_preview6.setText(
             f"当前配对 {total} 对 / 缺标签 {len(missing)} 张 → "
             f"预计 train {tr} / val {va} / test {total - tr - va}")
 
@@ -1448,41 +1735,41 @@ class App(tk.Tk):
         if not names:
             step_hint = ("请先完成步骤②" if kind == "dataset"
                          else "请先完成步骤⑥（最终划分）")
-            messagebox.showerror("错误", f"找不到有效的 classes.txt:\n{classes_txt}"
-                                         f"\n\n{step_hint}")
+            msg_error(self, "错误", f"找不到有效的 classes.txt:\n{classes_txt}"
+                                    f"\n\n{step_hint}")
             return
         img_train = os.path.join(ds_root, "images", "train")
         img_val = os.path.join(ds_root, "images", "val")
         if not os.path.isdir(img_train) or not core.list_images(img_train):
-            messagebox.showerror("错误", f"训练图片目录为空:\n{img_train}")
+            msg_error(self, "错误", f"训练图片目录为空:\n{img_train}")
             return
         if not os.path.isdir(img_val) or not core.list_images(img_val):
-            messagebox.showerror("错误", f"验证图片目录为空:\n{img_val}")
+            msg_error(self, "错误", f"验证图片目录为空:\n{img_val}")
             return
 
         # 每次开训前自动重建 yaml（单一事实源是 classes.txt）
         try:
             yaml_path = core.build_yaml(ds_root, names, yaml_path)
         except core.JobError as e:
-            messagebox.showerror("错误", str(e))
+            msg_error(self, "错误", str(e))
             return
 
-        v = getattr(self, f"{key}_vars")
+        v = self._train_vars[key]
         models = self._collect_models(v)
         if not models:
-            messagebox.showerror("错误", "请至少勾选一个模型，或在自定义栏填写模型名")
+            msg_error(self, "错误", "请至少勾选一个模型，或在自定义栏填写模型名")
             return
         adv, adv_err = self._collect_adv(v)
         if adv_err:
-            messagebox.showerror("错误", f"高级参数格式错误:\n{adv_err}\n\n"
-                                         "数值类请填数字（如 0.01），留空则使用默认值")
+            msg_error(self, "错误", f"高级参数格式错误:\n{adv_err}\n\n"
+                                    "数值类请填数字（如 0.01），留空则使用默认值")
             return
         self.save_config_from_widgets()
         # 多模型对比批次记录
         self._train_batch = [{"model": m, "save_dir": "", "elapsed": 0.0,
                               "ok": False} for m in models]
         self._batch_running = True
-        self.status_var.set(f"训练中 {models[0]} (1/{len(models)})")
+        self.status_label.setText(f"训练中 {models[0]} (1/{len(models)})")
         self.set_busy(True, key)
         self.log(f"▶ 加入训练队列 {len(models)} 个模型: {', '.join(models)}")
         self.log(f"  数据集: {yaml_path}")
@@ -1493,13 +1780,13 @@ class App(tk.Tk):
                    "--job", "train",
                    "--data", yaml_path, "--model", model,
                    "--project_root", root,
-                   "--epochs", str(v["epochs"].get()),
-                   "--imgsz", str(v["imgsz"].get()),
-                   "--batch", str(v["batch"].get()),
-                   "--patience", str(v["patience"].get()),
-                   "--copy_paste", str(v["copy_paste"].get()),
-                   "--workers", str(v["workers"].get()),
-                   "--cache_ram", "1" if v["cache"].get() else "0"]
+                   "--epochs", str(v["epochs"].value()),
+                   "--imgsz", str(v["imgsz"].value()),
+                   "--batch", str(v["batch"].value()),
+                   "--patience", str(v["patience"].value()),
+                   "--copy_paste", str(v["copy_paste"].value()),
+                   "--workers", str(v["workers"].value()),
+                   "--cache_ram", "1" if v["cache"].isChecked() else "0"]
             cmd += adv_args
             self.runner.start(cmd, desc=f"训练 {model} ({i}/{len(models)})",
                               on_done=self._on_train_job_done)
@@ -1510,20 +1797,18 @@ class App(tk.Tk):
 
     def _set_progress(self, kind, cur, total, suffix=""):
         """更新底部进度条。kind: epoch|raw|reset"""
-        if not getattr(self, "progress", None):
-            return
         if kind == "reset" or not total:
-            self.progress_var.set(0)
+            self.progress.setValue(0)
             self._progress_mode = None
             return
         try:
             cur_f = float(cur)
             total_f = float(total)
             pct = max(0.0, min(100.0, cur_f * 100.0 / total_f)) if total_f else 0.0
-            self.progress_var.set(pct)
+            self.progress.setValue(int(pct))
             self._progress_mode = (kind, cur, total)
             if suffix:
-                self.status_var.set(suffix)
+                self.status_label.setText(suffix)
         except (TypeError, ValueError):
             pass
 
@@ -1552,12 +1837,8 @@ class App(tk.Tk):
 
     def _write_compare_csv(self, rows):
         """汇总写入 <root>/result/compare_summary.csv，返回路径或 None"""
-        root = ""
-        try:
-            root = (self.var_root.get() or "").strip() or \
-                   (self.cfg.get("project_root") or "").strip()
-        except Exception:
-            root = (self.cfg.get("project_root") or "").strip()
+        root = (self.cb_root.currentText() or "").strip() or \
+               (self.cfg.get("project_root") or "").strip()
         if not root or not os.path.isdir(root):
             return None
         out_dir = os.path.join(root, "result")
@@ -1581,16 +1862,16 @@ class App(tk.Tk):
             return None
 
     def _show_compare_window(self, rows):
-        """弹出 Canvas 对比窗口（使用当前主题色）。"""
+        """弹出对比窗口（使用当前主题色）。"""
         try:
-            win = ui_charts.CompareWindow(self, rows, pal=self.pal)
-            win.transient(self)
-            win.lift()
+            self._compare_win = qt_charts.CompareWindow(self, rows, pal=self.pal)
+            self._compare_win.show()
+            self._compare_win.raise_()
         except Exception as e:
             self.log(f"[警告] 打开对比图失败: {e}", error=True)
 
     def _print_training_summary(self):
-        """多模型训练结束后输出对比汇总表 + CSV + Canvas 对比图"""
+        """多模型训练结束后输出对比汇总表 + CSV + 对比图"""
         rows = self._collect_batch_metrics()
         self.log("=" * 64)
         self.log("多模型训练对比汇总:")
@@ -1622,7 +1903,7 @@ class App(tk.Tk):
         self.log("=" * 64)
         self.log("提示: 结果目录已保存各模型 best.pt 与曲线，可点『打开结果文件夹』查看")
         if any_ok:
-            self.after(200, lambda rs=rows: self._show_compare_window(rs))
+            QTimer.singleShot(200, lambda rs=rows: self._show_compare_window(rs))
 
     def open_result_dir(self):
         root = self.require_root()
@@ -1630,72 +1911,92 @@ class App(tk.Tk):
             return
         d = os.path.join(root, "result")
         if not os.path.isdir(d):
-            messagebox.showinfo("提示", f"还没有训练结果目录:\n{d}")
+            msg_info(self, "提示", f"还没有训练结果目录:\n{d}")
             return
         os.startfile(d)
 
     # ---------- 页签⑤ 预测剩余80% ---------- #
 
-    def _build_tab5(self, parent):
-        f = ttk.Frame(parent, padding=10)
-        parent.add(f, text="⑤ 预测剩余80%")
-        lf = ttk.LabelFrame(f, text="预测设置", padding=8)
-        lf.pack(fill=tk.X)
+    def _build_tab5(self):
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lf = QGroupBox("预测设置")
+        gl = QVBoxLayout(lf)
 
-        row1 = ttk.Frame(lf)
-        row1.pack(fill=tk.X, pady=2)
-        ttk.Label(row1, text="权重 best.pt:", width=14).pack(side=tk.LEFT)
-        self.var_weights = tk.StringVar()
-        self.weights_cb = ttk.Combobox(row1, textvariable=self.var_weights,
-                                       width=52)
-        self.weights_cb.pack(side=tk.LEFT, padx=4)
-        ttk.Button(row1, text="刷新", command=self.refresh_best_pt).pack(
-            side=tk.LEFT)
-        ttk.Button(row1, text="浏览…",
-                   command=lambda: self._browse_file(self.var_weights)).pack(
-            side=tk.LEFT, padx=4)
+        row1 = QHBoxLayout()
+        lb = QLabel("权重 best.pt:")
+        lb.setFixedWidth(110)
+        row1.addWidget(lb)
+        self.cb_weights = QComboBox()
+        self.cb_weights.setEditable(True)
+        self.cb_weights.setInsertPolicy(QComboBox.NoInsert)
+        self.cb_weights.setMinimumWidth(300)
+        row1.addWidget(self.cb_weights, 1)
+        row1.addWidget(make_btn(lf, "刷新", on_click=self.refresh_best_pt))
+        row1.addWidget(make_btn(
+            lf, "浏览…",
+            lambda: self._browse_file(self.cb_weights.lineEdit())))
+        gl.addLayout(row1)
 
-        row2 = ttk.Frame(lf)
-        row2.pack(fill=tk.X, pady=2)
-        ttk.Label(row2, text="conf 阈值:", width=14).pack(side=tk.LEFT)
-        self.var_conf = tk.DoubleVar(value=0.25)
-        ttk.Spinbox(row2, from_=0.01, to=0.95, increment=0.01, width=8,
-                    textvariable=self.var_conf).pack(side=tk.LEFT)
-        ttk.Label(row2, text="(置信度低于此值的框丢弃)").pack(
-            side=tk.LEFT, padx=6)
+        row2 = QHBoxLayout()
+        lb = QLabel("conf 阈值:")
+        lb.setFixedWidth(110)
+        row2.addWidget(lb)
+        self.sp_conf = QDoubleSpinBox()
+        self.sp_conf.setRange(0.01, 0.95)
+        self.sp_conf.setSingleStep(0.01)
+        self.sp_conf.setDecimals(2)
+        self.sp_conf.setValue(0.25)
+        row2.addWidget(self.sp_conf)
+        row2.addWidget(QLabel("(置信度低于此值的框丢弃)"))
+        row2.addStretch(1)
+        gl.addLayout(row2)
+        lay.addWidget(lf)
 
-        bf = ttk.Frame(f, padding=(0, 8))
-        bf.pack(fill=tk.X)
-        self.btn_predict = self._make_btn(bf, "开始预测 ▶", kind="primary",
-                                      command=self.on_predict)
-        self.btn_predict.pack(side=tk.LEFT)
+        bf = QHBoxLayout()
+        self.btn_predict = make_btn(f, "开始预测 ▶", "primary", self.on_predict)
+        bf.addWidget(self.btn_predict)
         self.start_buttons.append(self.btn_predict)
-        self.btn_stop_pred = self._make_btn(bf, "■ 停止", kind="danger", state=tk.DISABLED,
-                                        command=self.runner.stop)
-        self.btn_stop_pred.pack(side=tk.LEFT, padx=6)
+        self.btn_stop_pred = make_btn(f, "■ 停止", "danger", self.runner.stop)
+        self.btn_stop_pred.setEnabled(False)
+        bf.addWidget(self.btn_stop_pred)
         self.stop_buttons["predict"] = self.btn_stop_pred
-        ttk.Button(bf, text="打开输出文件夹",
-                   command=self.open_predict_dir).pack(side=tk.RIGHT)
+        bf.addStretch(1)
+        bf.addWidget(make_btn(f, "打开输出文件夹",
+                              on_click=self.open_predict_dir))
+        lay.addLayout(bf)
+
+        # —— 预测质量报告（指标卡片化，P2）：预测后填充 ——
+        self.qf_group = QGroupBox("预测质量报告")
+        self.qf_lay = QHBoxLayout(self.qf_group)
+        self.qf_lay.setSpacing(8)
+        self.qf_group.hide()
+        lay.addWidget(self.qf_group)
 
         tip = ("说明：对 <项目根>/images_all 里剩余的图片预测，框坐标 txt 自动复制到 "
                "<项目根>/rest_labels/。\n之后进入步骤⑥用 labelImg 微调这些标签。"
                "注意：没检出目标的图片不会有 txt，最终划分时将被跳过。")
-        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
-                  justify=tk.LEFT).pack(anchor=tk.W, pady=6)
+        lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
+        lay.addStretch(1)
+        self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[4])
 
     def refresh_best_pt(self):
         root = self.p_root()
         if not root or not os.path.isdir(root):
-            messagebox.showerror("提示", "请先填写正确的项目根目录")
+            msg_error(self, "提示", "请先填写正确的项目根目录")
             return
         pts = core.collect_best_pt(root)
-        self.weights_cb["values"] = pts
+        self.cb_weights.blockSignals(True)
+        self.cb_weights.clear()
+        self.cb_weights.addItems(pts)
         if pts:
-            self.var_weights.set(pts[0])
+            self.cb_weights.setCurrentText(pts[0])
             self.log(f"发现 {len(pts)} 个 best.pt，最新: {pts[0]}")
         else:
-            self.var_weights.set("")
+            self.cb_weights.setCurrentText("")
             self.log("[注意] 项目根下没有发现 best.pt，请用浏览…手动选权重文件")
+        self.cb_weights.blockSignals(False)
 
     def open_predict_dir(self):
         root = self.require_root()
@@ -1703,16 +2004,16 @@ class App(tk.Tk):
             return
         d = os.path.join(root, "predict_out", "predict1")
         if not os.path.isdir(d):
-            messagebox.showinfo("提示", f"还没有预测输出:\n{d}")
+            msg_info(self, "提示", f"还没有预测输出:\n{d}")
             return
         os.startfile(d)
 
-    def _browse_file(self, var):
-        p = filedialog.askopenfilename(parent=self, title="选择权重文件",
-                                       filetypes=[("PyTorch权重", "*.pt"),
-                                                  ("所有文件", "*.*")])
-        if p:
-            var.set(os.path.normpath(p))
+    def _browse_file(self, ed):
+        p, _ = QFileDialog.getOpenFileName(
+            self, "选择权重文件", ed.text() if isinstance(ed, QLineEdit) else "",
+            "PyTorch权重 (*.pt);;所有文件 (*.*)")
+        if p and isinstance(ed, QLineEdit):
+            ed.setText(os.path.normpath(p))
 
     def on_predict(self):
         root = self.require_root()
@@ -1720,19 +2021,19 @@ class App(tk.Tk):
             return
         if not self.validate_python_exe():
             return
-        weights = self.var_weights.get().strip()
+        weights = self.cb_weights.currentText().strip()
         if not weights or not os.path.isfile(weights):
-            messagebox.showerror("错误", f"权重文件不存在:\n{weights}\n\n"
-                                         "点【刷新】自动搜索或【浏览…】手动选")
+            msg_error(self, "错误", f"权重文件不存在:\n{weights}\n\n"
+                                    "点【刷新】自动搜索或【浏览…】手动选")
             return
         source = os.path.join(root, "images_all")
         if not core.list_images(source):
-            messagebox.showerror("错误", f"没有待预测图片:\n{source}")
+            msg_error(self, "错误", f"没有待预测图片:\n{source}")
             return
         predict_project = os.path.join(root, "predict_out")
-        conf = float(self.var_conf.get())
+        conf = float(self.sp_conf.value())
         self.save_config_from_widgets()
-        self.status_var.set("正在预测…")
+        self.status_label.setText("正在预测…")
         self.set_busy(True, "predict")
         self.log(f"▶ 开始预测: {source} (conf={conf})")
         self.runner.start(
@@ -1751,6 +2052,34 @@ class App(tk.Tk):
         # 步骤条按 rest_labels 推断⑤完成，收尾复制后必须再刷新一次
         self.refresh_workflow_steps()
 
+    def _fill_metric_cards(self, stats):
+        """质量报告指标卡片（大数字+胶囊徽标），主题切换时按 palette 重建"""
+        if not getattr(self, "qf_group", None):
+            return
+        while self.qf_lay.count():
+            item = self.qf_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        ratio = float(stats.get("empty_ratio", 0.0))
+        tone = "accent" if ratio < 0.25 else "warn"
+        try:
+            warn = float(self.sp_empty_warn.value())
+        except Exception:
+            warn = 0.3
+        cards = [
+            ("剩余图片", stats.get("n_images", 0), None, "normal"),
+            ("有框", stats.get("n_with_box", 0), None, "accent"),
+            ("空标签", stats.get("n_empty_label", 0), None, "normal"),
+            ("缺标签", stats.get("n_missing_label", 0), None, "normal"),
+            ("框总数", stats.get("n_boxes", 0), None, "normal"),
+            ("空/缺比例", f"{ratio * 100:.1f}%", f"阈值 {warn * 100:.0f}%", tone),
+        ]
+        for label, value, badge, t in cards:
+            self.qf_lay.addWidget(
+                qt_theme.metric_card(self.pal, label, value, badge, t))
+        self.qf_group.show()
+
     def _report_label_quality(self, root):
         """步骤⑤ 预测质量报告：统计 images_all + rest_labels"""
         imgs = os.path.join(root, "images_all")
@@ -1761,6 +2090,7 @@ class App(tk.Tk):
             self.log(f"[警告] 标签质量统计失败: {e}", error=True)
             return None
         self._last_label_stats = stats
+        self._fill_metric_cards(stats)
         ratio = stats["empty_ratio"]
         self.log("—— 预测标签质量报告 ——")
         self.log(
@@ -1783,71 +2113,87 @@ class App(tk.Tk):
 
     # ---------- 页签⑥ 微调+最终划分 ---------- #
 
-    def _build_tab6(self, parent):
-        f = ttk.Frame(parent, padding=10)
-        parent.add(f, text="⑥ 微调+最终划分")
-        lf = ttk.LabelFrame(f, text="第1步: 用 labelImg 微调预测标签", padding=8)
-        lf.pack(fill=tk.X)
-        self.btn_lbl_rest = self._make_btn(lf, "打开 rest 标注 ▶", kind="primary",
-                                       command=self.on_labelimg_rest)
-        self.btn_lbl_rest.pack(side=tk.LEFT)
+    def _build_tab6(self):
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lf = QGroupBox("第1步: 用 labelImg 微调预测标签")
+        gl = QHBoxLayout(lf)
+        self.btn_lbl_rest = make_btn(lf, "打开 rest 标注 ▶", "primary",
+                                     self.on_labelimg_rest)
+        gl.addWidget(self.btn_lbl_rest)
         self.start_buttons.append(self.btn_lbl_rest)
-        ttk.Label(lf, text="（加载 images_all 图片 + rest_labels 标签）",
-                  style="Muted.TLabel").pack(side=tk.LEFT, padx=6)
+        gl.addWidget(mk_label(
+            lf, "（加载 images_all 图片 + rest_labels 标签）", "muted"))
+        gl.addStretch(1)
+        lay.addWidget(lf)
 
-        lf2 = ttk.LabelFrame(f, text="第2步: 最终划分（复制模式，原件不动）", padding=8)
-        lf2.pack(fill=tk.X, pady=8)
-        row = ttk.Frame(lf2)
-        row.pack(fill=tk.X, pady=2)
-        ttk.Label(row, text="train 比例:").pack(side=tk.LEFT)
-        self.var_rtrain = tk.DoubleVar(value=0.7)
-        ttk.Spinbox(row, from_=0.1, to=0.9, increment=0.05, width=6,
-                    textvariable=self.var_rtrain).pack(side=tk.LEFT, padx=4)
-        ttk.Label(row, text="val 比例:").pack(side=tk.LEFT, padx=(12, 0))
-        self.var_rval = tk.DoubleVar(value=0.2)
-        ttk.Spinbox(row, from_=0.05, to=0.5, increment=0.05, width=6,
-                    textvariable=self.var_rval).pack(side=tk.LEFT, padx=4)
-        ttk.Label(row, text="test = 余数").pack(side=tk.LEFT, padx=6)
+        lf2 = QGroupBox("第2步: 最终划分（复制模式，原件不动）")
+        g2 = QVBoxLayout(lf2)
 
-        bg_row = ttk.Frame(lf2)
-        bg_row.pack(fill=tk.X, pady=2)
-        self.var_empty_bg = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bg_row, text="无检出图片当背景图纳入（生成空标签）",
-                        variable=self.var_empty_bg).pack(side=tk.LEFT)
-        ttk.Label(bg_row, text="⚠ 风险: 若图中实际有目标但漏检，会被教成背景",
-                  style="Warn.TLabel").pack(side=tk.LEFT, padx=6)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("train 比例:"))
+        self.sp_rtrain = QDoubleSpinBox()
+        self.sp_rtrain.setRange(0.1, 0.9)
+        self.sp_rtrain.setSingleStep(0.05)
+        self.sp_rtrain.setDecimals(2)
+        self.sp_rtrain.setValue(0.7)
+        row.addWidget(self.sp_rtrain)
+        row.addWidget(QLabel("val 比例:"))
+        self.sp_rval = QDoubleSpinBox()
+        self.sp_rval.setRange(0.05, 0.5)
+        self.sp_rval.setSingleStep(0.05)
+        self.sp_rval.setDecimals(2)
+        self.sp_rval.setValue(0.2)
+        row.addWidget(self.sp_rval)
+        row.addWidget(QLabel("test = 余数"))
+        row.addStretch(1)
+        g2.addLayout(row)
 
-        ew_row = ttk.Frame(lf2)
-        ew_row.pack(fill=tk.X, pady=2)
-        ttk.Label(ew_row, text="空/缺标签警告阈值:").pack(side=tk.LEFT)
-        self.var_empty_warn = tk.DoubleVar(value=0.3)
-        ttk.Spinbox(ew_row, from_=0.05, to=0.95, increment=0.05, width=6,
-                    textvariable=self.var_empty_warn).pack(side=tk.LEFT, padx=4)
-        ttk.Label(ew_row,
-                  text="(空+缺标签比例 ≥ 此值时，划分前二次确认)",
-                  style="Muted.TLabel").pack(side=tk.LEFT, padx=6)
+        bg_row = QHBoxLayout()
+        self.ck_empty_bg = QCheckBox("无检出图片当背景图纳入（生成空标签）")
+        bg_row.addWidget(self.ck_empty_bg)
+        bg_row.addWidget(mk_label(
+            lf2, "⚠ 风险: 若图中实际有目标但漏检，会被教成背景", "warn"))
+        bg_row.addStretch(1)
+        g2.addLayout(bg_row)
 
-        self.var_preview6 = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.var_preview6, style="Info.TLabel",
-                  wraplength=800, justify=tk.LEFT).pack(anchor=tk.W, pady=2)
-        self.var_rtrain.trace_add("write", lambda *a: self._update_preview6())
-        self.var_rval.trace_add("write", lambda *a: self._update_preview6())
+        ew_row = QHBoxLayout()
+        ew_row.addWidget(QLabel("空/缺标签警告阈值:"))
+        self.sp_empty_warn = QDoubleSpinBox()
+        self.sp_empty_warn.setRange(0.05, 0.95)
+        self.sp_empty_warn.setSingleStep(0.05)
+        self.sp_empty_warn.setDecimals(2)
+        self.sp_empty_warn.setValue(0.3)
+        ew_row.addWidget(self.sp_empty_warn)
+        ew_row.addWidget(mk_label(
+            lf2, "(空+缺标签比例 ≥ 此值时，划分前二次确认)", "muted"))
+        ew_row.addStretch(1)
+        g2.addLayout(ew_row)
+        lay.addWidget(lf2)
 
-        bf = ttk.Frame(f, padding=(0, 4))
-        bf.pack(fill=tk.X)
-        self.btn_split = self._make_btn(bf, "执行最终划分 ▶", kind="primary",
-                                    command=self.on_final_split)
-        self.btn_split.pack(side=tk.LEFT)
+        self.lb_preview6 = mk_label(f, "", "info", word_wrap=True)
+        lay.addWidget(self.lb_preview6)
+        self.sp_rtrain.valueChanged.connect(self._update_preview6)
+        self.sp_rval.valueChanged.connect(self._update_preview6)
+
+        bf = QHBoxLayout()
+        self.btn_split = make_btn(f, "执行最终划分 ▶", "primary",
+                                  self.on_final_split)
+        bf.addWidget(self.btn_split)
         self.start_buttons.append(self.btn_split)
-        ttk.Button(bf, text="打开 final_dataset",
-                   command=self.open_final_dir).pack(side=tk.RIGHT)
+        bf.addStretch(1)
+        bf.addWidget(make_btn(f, "打开 final_dataset",
+                              on_click=self.open_final_dir))
+        lay.addLayout(bf)
 
         tip = ("说明：将 images_all + rest_labels 的配对样本复制划分为 "
                "<项目根>/final_dataset/{images,labels}/{train,val,test}。\n"
                "无标签的图片将被跳过并列出清单；比例之和必须 ≤ 100%。"
                "完成后进入步骤⑦二次训练。")
-        ttk.Label(f, text=tip, style="Muted.TLabel", wraplength=800,
-                  justify=tk.LEFT).pack(anchor=tk.W, pady=6)
+        lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
+        lay.addStretch(1)
+        self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[5])
 
     def on_labelimg_rest(self):
         root = self.require_root()
@@ -1857,11 +2203,11 @@ class App(tk.Tk):
         lbl_dir = os.path.join(root, "rest_labels")
         classes_txt = os.path.join(root, "dataset", "classes.txt")
         if not os.path.isdir(img_dir):
-            messagebox.showerror("错误", f"图片目录不存在:\n{img_dir}")
+            msg_error(self, "错误", f"图片目录不存在:\n{img_dir}")
             return
         if not os.path.isfile(classes_txt):
-            messagebox.showerror("错误", f"找不到 classes.txt:\n{classes_txt}\n\n"
-                                         "请先完成步骤②")
+            msg_error(self, "错误", f"找不到 classes.txt:\n{classes_txt}\n\n"
+                                    "请先完成步骤②")
             return
         os.makedirs(lbl_dir, exist_ok=True)
         self._launch_labelimg(img_dir, lbl_dir, classes_txt, "rest微调")
@@ -1873,26 +2219,23 @@ class App(tk.Tk):
         imgs = os.path.join(root, "images_all")
         lbls = os.path.join(root, "rest_labels")
         out = os.path.join(root, "final_dataset")
-        rt, rv = float(self.var_rtrain.get()), float(self.var_rval.get())
+        rt, rv = float(self.sp_rtrain.value()), float(self.sp_rval.value())
         if rt <= 0 or rv <= 0 or rt + rv > 1.0 + 1e-9:
-            messagebox.showerror(
-                "错误", f"比例非法: train={rt:g} val={rv:g} test={1 - rt - rv:g}，"
-                        "两项都必须大于0且总和不超过100%")
+            msg_error(
+                self, "错误",
+                f"比例非法: train={rt:g} val={rv:g} test={1 - rt - rv:g}，"
+                "两项都必须大于0且总和不超过100%")
             return
         pairs, missing = ([], [])
         if os.path.isdir(imgs):
             pairs, missing = core.pair_images_labels(imgs, lbls)
         if not pairs:
-            messagebox.showerror("错误", f"没有『图片+标签』配对:\n{imgs}\n\n"
-                                         "请先完成步骤⑤预测得到 rest_labels")
+            msg_error(self, "错误", f"没有『图片+标签』配对:\n{imgs}\n\n"
+                                    "请先完成步骤⑤预测得到 rest_labels")
             return
         # —— 标注质量防呆：划分前重算 stats ——
-        empty_bg = bool(self.var_empty_bg.get())
-        try:
-            warn_ratio = float(self.var_empty_warn.get())
-        except (ValueError, tk.TclError):
-            warn_ratio = 0.3
-        warn_ratio = min(0.95, max(0.05, warn_ratio))
+        empty_bg = bool(self.ck_empty_bg.isChecked())
+        warn_ratio = min(0.95, max(0.05, float(self.sp_empty_warn.value())))
         try:
             q = core.analyze_label_quality(imgs, lbls)
         except Exception as e:
@@ -1905,16 +2248,16 @@ class App(tk.Tk):
                 f"空 {q['n_empty_label']} 缺 {q['n_missing_label']} "
                 f"比例 {q['empty_ratio']*100:.1f}% (阈值 {warn_ratio*100:.0f}%)")
             if q["n_images"] > 0 and q["n_with_box"] == 0 and not empty_bg:
-                messagebox.showerror(
-                    "无法划分",
+                msg_error(
+                    self, "无法划分",
                     f"没有任何带有效框的标签（有框=0，空+缺={q['n_empty_label']+q['n_missing_label']}）。\n"
                     f"请先步骤⑤预测/步骤⑥微调补齐标签；\n"
                     f"若确需全背景数据集，请勾选『无检出图片当背景图纳入』。")
                 self.log("✘ 已拒绝划分：无有效框且未勾选 empty_bg", error=True)
                 return
             if q["n_images"] > 0 and q["empty_ratio"] >= warn_ratio:
-                if not messagebox.askokcancel(
-                        "标签质量警告",
+                if not msg_okcancel(
+                        self, "标签质量警告",
                         f"空+缺标签比例 {q['empty_ratio']*100:.1f}% "
                         f"≥ 阈值 {warn_ratio*100:.0f}%\n\n"
                         f"图片 {q['n_images']} ｜ 有框 {q['n_with_box']} ｜ "
@@ -1928,15 +2271,15 @@ class App(tk.Tk):
         tr = int(total * rt)
         va = int(total * rv)
         te = total - tr - va
-        if not messagebox.askyesno(
-                "确认划分",
+        if not msg_yesno(
+                self, "确认划分",
                 f"共 {total} 个有效配对，将【复制】划分为:\n"
                 f"  train {tr} / val {va} / test {te}\n"
                 f"  另有 {len(missing)} 张无标签图片跳过\n"
-                f"原件不动，输出到 final_dataset/\n\n确定执行？"):
+                f"  原件不动，输出到 final_dataset/\n\n确定执行？"):
             return
         self.save_config_from_widgets()
-        self.status_var.set("正在最终划分…")
+        self.status_label.setText("正在最终划分…")
         self.set_busy(True)
         self.log(f"▶ 最终划分: {imgs} + {lbls} → {out} ({rt:g}/{rv:g}/余)"
                  + ("，无检出图当背景纳入" if empty_bg else ""))
@@ -1968,7 +2311,7 @@ class App(tk.Tk):
             return
         d = os.path.join(root, "final_dataset")
         if not os.path.isdir(d):
-            messagebox.showinfo("提示", f"还没有最终数据集:\n{d}")
+            msg_info(self, "提示", f"还没有最终数据集:\n{d}")
             return
         os.startfile(d)
 
@@ -1981,7 +2324,7 @@ class App(tk.Tk):
                 cur, total = parts[1].split("/")
                 self._set_progress("raw", float(cur), float(total), line)
             except (IndexError, ValueError):
-                self.status_var.set(line)
+                self.status_label.setText(line)
             return
         if line.startswith("SAVE_DIR:"):
             save_dir = line.split(":", 1)[1].strip()
@@ -2029,7 +2372,7 @@ class App(tk.Tk):
                 nxt = self.runner.pending[0][1]
                 pos = self.runner.queue_len
                 total = len(self._train_batch)
-                self.status_var.set(f"训练中 {nxt} ({pos}/{total})")
+                self.status_label.setText(f"训练中 {nxt} ({pos}/{total})")
                 self.log(f"队列中下一个: {nxt} ({pos}/{total})")
                 self._set_progress("reset", 0, 0)
                 return   # 队列继续，按钮保持禁用
@@ -2037,7 +2380,7 @@ class App(tk.Tk):
         # —— 常规任务 / 批次结束 ——
         self.set_busy(False)
         self._set_progress("reset", 0, 0)
-        self.status_var.set("空闲")
+        self.status_label.setText("空闲")
         self.refresh_workflow_steps()
         if code == 0:
             self.log("✔ 任务完成")
@@ -2062,22 +2405,25 @@ class App(tk.Tk):
 
     # ---------- 关闭保护 ---------- #
 
-    def on_close(self):
+    def closeEvent(self, event):
         if self.runner.is_running:
-            if not messagebox.askokcancel(
-                    "任务运行中", "后台任务还在运行，确定退出？\n"
-                                 "(退出会终止当前任务进程)"):
+            if not msg_okcancel(
+                    self, "任务运行中", "后台任务还在运行，确定退出？\n"
+                                        "(退出会终止当前任务进程)"):
+                event.ignore()
                 return
             self.runner.stop()
         self.save_config_from_widgets()
-        self.destroy()
+        event.accept()
 
 
 def main():
-    # 必须在 Tk 窗口创建前声明 DPI 感知，否则高分屏位图拉伸导致字体发糊
-    ui_dpi.enable_windows_dpi_awareness()
-    app = App()
-    app.mainloop()
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")   # 与 QSS 配合最稳（下拉箭头/复选框渲染一致）
+    app.setApplicationName(APP_TITLE)
+    win = App()
+    win.show()
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":

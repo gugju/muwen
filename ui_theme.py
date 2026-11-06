@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 UI_FONT = ("Microsoft YaHei UI", 10)
@@ -41,7 +42,7 @@ THEMES = {
         "select_fg": "#0F172A",
         "status_bg": "#1E293B",
         "status_fg": "#E2E8F0",
-        "header_bg": "#0B1220",
+        "header_bg": "#0F172A",
         "badge_bg": "#334155",
         "badge_fg": "#22C55E",
         "tooltip_bg": "#1B2336",
@@ -49,6 +50,9 @@ THEMES = {
         "step_done_fg": "#22C55E",
         "step_next_fg": "#F8FAFC",
         "step_idle_fg": "#94A3B8",
+        "step_pill_bg": "#243147",
+        "step_pill_fg": "#F8FAFC",
+        "step_pill_outline": "#334155",
     },
     "light": {
         "name": "light",
@@ -76,7 +80,7 @@ THEMES = {
         "select_fg": "#FFFFFF",
         "status_bg": "#E8ECF1",
         "status_fg": "#0F172A",
-        "header_bg": "#FFFFFF",
+        "header_bg": "#F8FAFC",
         "badge_bg": "#D1FAE5",
         "badge_fg": "#047857",
         "tooltip_bg": "#FFFFFF",
@@ -84,6 +88,9 @@ THEMES = {
         "step_done_fg": "#059669",
         "step_next_fg": "#0F172A",
         "step_idle_fg": "#94A3B8",
+        "step_pill_bg": "#FFFFFF",
+        "step_pill_fg": "#0F172A",
+        "step_pill_outline": "#D7DEE8",
     },
     "midnight": {
         "name": "midnight",
@@ -111,7 +118,7 @@ THEMES = {
         "select_fg": "#020617",
         "status_bg": "#111C33",
         "status_fg": "#E0F2FE",
-        "header_bg": "#01040F",
+        "header_bg": "#020617",
         "badge_bg": "#0C4A6E",
         "badge_fg": "#7DD3FC",
         "tooltip_bg": "#0B1220",
@@ -119,6 +126,9 @@ THEMES = {
         "step_done_fg": "#38BDF8",
         "step_next_fg": "#E0F2FE",
         "step_idle_fg": "#64748B",
+        "step_pill_bg": "#13203A",
+        "step_pill_fg": "#E0F2FE",
+        "step_pill_outline": "#1E3A5F",
     },
     "paper": {
         "name": "paper",
@@ -146,7 +156,7 @@ THEMES = {
         "select_fg": "#FFFDF8",
         "status_bg": "#EDE6D8",
         "status_fg": "#292524",
-        "header_bg": "#FFFDF8",
+        "header_bg": "#F7F3EA",
         "badge_bg": "#FED7AA",
         "badge_fg": "#9A3412",
         "tooltip_bg": "#FFFDF8",
@@ -154,6 +164,9 @@ THEMES = {
         "step_done_fg": "#B45309",
         "step_next_fg": "#292524",
         "step_idle_fg": "#A8A29E",
+        "step_pill_bg": "#FFFDF8",
+        "step_pill_fg": "#292524",
+        "step_pill_outline": "#E7E0D4",
     },
     "contrast": {
         "name": "contrast",
@@ -189,6 +202,9 @@ THEMES = {
         "step_done_fg": "#FACC15",
         "step_next_fg": "#FFFFFF",
         "step_idle_fg": "#A3A3A3",
+        "step_pill_bg": "#FFFFFF",
+        "step_pill_fg": "#000000",
+        "step_pill_outline": "#FFFFFF",
     },
 }
 
@@ -232,6 +248,201 @@ def get_palette(mode=None) -> dict:
 
 def theme_toggle_text(mode=None) -> str:
     return get_palette(mode)["toggle_text"]
+
+
+# ------------------------------------------------------------------ #
+# 圆角按钮皮肤：Pillow 抗锯齿绘制（无 Pillow 时回退纯 tkinter 逐像素）  #
+# 9 宫格拉伸 + 背景同色角，四态（正常/悬停/按下/禁用）                  #
+# ------------------------------------------------------------------ #
+
+try:
+    from PIL import Image as _PILImage, ImageDraw as _PILDraw
+    _PIL_OK = True
+except Exception:                    # GUI 进程无 Pillow 时走纯 tk 回退
+    _PIL_OK = False
+
+_ROUND_CACHE: dict = {}
+_ROUND_KEY = "#ff00ff"          # 纯 tk 回退用的透明键色
+
+# 按钮三档自适应：字号 / 内边距 / 皮肤(宽倍数, 高附加值)，随窗口宽度换档。
+# 皮肤刻意小：9 宫格只把中带拉伸，圆角区(=border)不拉伸，故小图无损。
+_BUTTON_TIERS = {
+    "s": {"size": 9,  "pad": (2, 1), "w": 0.6, "h_add": -6},
+    "m": {"size": 10, "pad": (3, 1), "w": 0.7, "h_add": -6},
+    "l": {"size": 11, "pad": (4, 2), "w": 0.8, "h_add": -4},
+}
+
+
+def button_tier_for(width) -> str:
+    if width < 1000:
+        return "s"
+    if width < 1300:
+        return "m"
+    return "l"
+
+
+def button_font(root) -> tuple:
+    """当前档位对应的按钮/导航字号（元组字体）"""
+    cache = _ROUND_CACHE.get(str(root)) or {}
+    size = _BUTTON_TIERS[cache.get("tier") or "m"]["size"]
+    return (UI_FONT[0], size)
+
+
+def update_button_scale(root, width, mode=None):
+    """窗口宽度变化时换档；档位没变不做任何事，变了全量重刷返回 True"""
+    tier = button_tier_for(width)
+    cache = _ROUND_CACHE.get(str(root))
+    if cache is not None and cache.get("tier") == tier:
+        return False
+    if cache is not None:
+        cache["tier"] = tier
+    apply_ttk_theme(root, mode)
+    return True
+
+
+def _hex_rgb(c: str):
+    c = c.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _rgb_hex(rgb) -> str:
+    return "#{:02x}{:02x}{:02x}".format(
+        *(max(0, min(255, int(v))) for v in rgb))
+
+
+def _mix(c1: str, c2: str, t: float) -> str:
+    a, b = _hex_rgb(c1), _hex_rgb(c2)
+    return _rgb_hex([a[i] + (b[i] - a[i]) * t for i in range(3)])
+
+
+def _rounded_inside(x, y, w, h, r) -> bool:
+    if r <= x < w - r or r <= y < h - r:
+        return True
+    cx = r if x < r else w - 1 - r
+    cy = r if y < r else h - 1 - r
+    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+
+
+def _paint_round(photo, dims, fill: str, outline: str, corner: str,
+                 root=None):
+    """把圆角矩形重绘进已存在的 PhotoImage（dims=(w, h, r)）。
+
+    圆角外的像素直接画成页面背景色 corner：ttk 透明角会透出控件自身
+    background（被 label 底色设置占用），画背景色才能真正『圆』起来。
+    """
+    w, h, r = dims
+    if _PIL_OK:
+        import io
+        ss = 4                                  # 4 倍超采样 → 抗锯齿圆角
+        img = _PILImage.new("RGB", (w * ss, h * ss), corner)
+        d = _PILDraw.Draw(img)
+        d.rounded_rectangle([0, 0, w * ss - 1, h * ss - 1], radius=r * ss,
+                            fill=fill, outline=outline or None,
+                            width=2 * ss if outline else 0)
+        # PIL 图 → PPM 字节 → 直接写进常驻命名照片（-format PPM 解析）
+        buf = io.BytesIO()
+        img.resize((w, h), _PILImage.LANCZOS).save(buf, format="PPM")
+        photo.tk.call(str(photo), "put", buf.getvalue(),
+                      "-format", "PPM", "-to", "0", "0", str(w), str(h))
+        return
+    for y in range(h):
+        row = []
+        for x in range(w):
+            if not _rounded_inside(x, y, w, h, r):
+                row.append(corner)
+            elif outline and not _rounded_inside(
+                    x + 1, y + 1, w - 2, h - 2, max(0, r - 1)):
+                row.append(outline)
+            else:
+                row.append(fill)
+        photo.put("{" + " ".join(row) + "}", to=(0, y, w, y + 1))
+
+
+def _state_colors(base: str, outline: str, fg: str, bg: str) -> dict:
+    """四态配色：hover/按下朝文字色混合，禁用朝背景色压平"""
+    return {
+        "n": (_mix(base, fg, 0.0), _mix(outline, fg, 0.12)),
+        "a": (_mix(base, fg, 0.10), _mix(outline, fg, 0.20)),
+        "p": (_mix(base, fg, 0.20), _mix(outline, fg, 0.28)),
+        "d": (_mix(base, bg, 0.55), _mix(outline, bg, 0.55)),
+    }
+
+
+def _setup_rounded_buttons(root, pal: dict, style):
+    """为 TButton / Accent.TButton / Danger.TButton 换圆角皮肤"""
+    fg, bg = pal["foreground"], pal["background"]
+    kinds = {
+        "Plain": (pal["elevated"], pal["border"]),
+        "Accent": (pal["accent"], pal["accent"]),
+        "Danger": (pal["danger"], pal["danger"]),
+    }
+    elem_of = {
+        "Plain": "Rounded.TButton.button",
+        "Accent": "Rounded.Accent.button",
+        "Danger": "Rounded.Danger.button",
+    }
+    style_of = {
+        "Plain": "TButton",
+        "Accent": "Accent.TButton",
+        "Danger": "Danger.TButton",
+    }
+
+    cache = _ROUND_CACHE.get(str(root))
+    if cache is None:
+        cache = {"photos": {}, "tier": None, "dims": None, "retired": []}
+        _ROUND_CACHE[str(root)] = cache
+
+    # 当前档位决定字号/内边距/皮肤尺寸（窗口自适应三档）
+    tier = cache.get("tier") or "m"
+    t = _BUTTON_TIERS[tier]
+    font = (UI_FONT[0], t["size"])
+    lh = tkfont.Font(font=font).metrics("linespace")
+    dims = (int(lh * t["w"]), lh + t["h_add"], (lh + t["h_add"]) // 2 - 2)
+
+    if cache.get("dims") != dims:
+        cache["dims"] = dims
+        # 换档重建皮肤图：旧图对象退役保留（GC 会连同同名 Tk 图一起删）
+        for kind in kinds:
+            for st in ("n", "a", "p", "d"):
+                key = (kind, st)
+                if key in cache["photos"]:
+                    old = cache["photos"][key]
+                    cache["retired"].append(old)
+                    root.tk.call("image", "delete", str(old))
+                cache["photos"][key] = tk.PhotoImage(
+                    name=f"rb_{kind}_{st}_{id(root)}", master=root)
+
+    # 每档独立的圆角元素（border 随圆角半径变化），layout 指向当前档
+    for kind in kinds:
+        elem = f"{elem_of[kind]}.{tier}"
+        if elem not in cache.setdefault("elements", set()):
+            p = cache["photos"]
+            style.element_create(
+                elem, "image", p[(kind, "n")],
+                ("active", p[(kind, "a")]),
+                ("pressed", p[(kind, "p")]),
+                ("disabled", p[(kind, "d")]),
+                border=(dims[2],) * 4)
+            cache["elements"].add(elem)
+        style.layout(style_of[kind], [
+            (elem, {"sticky": "nswe", "children": [
+                ("Button.padding", {"sticky": "nswe", "children": [
+                    ("Button.label", {"sticky": "nswe"})]})]})])
+    for kind in kinds:
+        style.configure(style_of[kind], font=font, padding=t["pad"])
+
+    # 按当前主题重绘皮肤；label 底色与皮肤同色才不会露出直角矩形
+    for kind, (base, outl) in kinds.items():
+        cols = _state_colors(base, outl, fg, bg)
+        for st in ("n", "a", "p", "d"):
+            f2, o2 = cols[st]
+            _paint_round(cache["photos"][(kind, st)], dims, f2, o2, bg,
+                         root=root)
+        style.configure(style_of[kind], background=cols["n"][0])
+        style.map(style_of[kind],
+                  background=[("active", cols["a"][0]),
+                              ("pressed", cols["p"][0]),
+                              ("disabled", cols["d"][0])])
 
 
 def apply_ttk_theme(root: tk.Misc, mode=None) -> dict:
@@ -300,6 +511,8 @@ def apply_ttk_theme(root: tk.Misc, mode=None) -> dict:
               foreground=[("disabled", muted)],
               bordercolor=[("disabled", border)])
 
+    _setup_rounded_buttons(root, pal, style)
+
     style.configure("TEntry", fieldbackground=entry_bg, foreground=entry_fg,
                     insertcolor=entry_fg, bordercolor=border)
     style.map("TEntry",
@@ -322,7 +535,10 @@ def apply_ttk_theme(root: tk.Misc, mode=None) -> dict:
                     background=elev)
     style.map("TSpinbox", bordercolor=[("focus", accent)])
 
-    style.configure("TNotebook", background=bg, bordercolor=border, tabmargins=(6, 4, 6, 0))
+    style.configure("TNotebook", background=bg, bordercolor=border,
+                    tabmargins=(0, 0, 0, 0))
+    # 原生页签条隐藏：由 SegmentedBar 分段选择器接管（ui-polish）
+    style.layout("TNotebook.Tab", [])
     style.configure("TNotebook.Tab", background=pal["tab_bg"],
                     foreground=pal["tab_fg"], padding=(12, 6), font=UI_FONT)
     style.map("TNotebook.Tab",
