@@ -106,7 +106,7 @@ DEFAULT_CONFIG = {
     "project_root": "",
     "recent_projects": [],
     "classes_text": "gangzhu",
-    "ui": {"theme": "dark"},
+    "ui": {"theme": "paper"},
     "tab1": {"video_dir": "", "fps": 5.0,
              "dedup_on": False, "dedup_threshold": 90},
     "tab2": {"sample_ratio": 0.2, "inner_train_ratio": 0.7},
@@ -692,7 +692,9 @@ class App(QMainWindow):
         """按当前主题色重绘图标（主色按钮用反色，停止用危险色）。"""
         for id_, (b, icon) in self._qa_buttons.items():
             if b.property("kind") == "primary":
-                color = self.pal.get("accent_on", self.pal["foreground"])
+                color = self.pal.get("btn_primary_fg",
+                                     self.pal.get("accent_on",
+                                                  self.pal["foreground"]))
             elif id_ == "stop":
                 color = self.pal.get("danger", self.pal["foreground"])
             else:

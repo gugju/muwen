@@ -133,41 +133,45 @@ THEMES = {
     },
     "paper": {
         "name": "paper",
-        "label": "纸感浅色",
-        "background": "#F7F3EA",
-        "surface": "#FFFDF8",
+        "label": "海报暖色",
+        "background": "#F5F0E6",
+        "surface": "#FFFFFF",
         "elevated": "#FFFFFF",
-        "foreground": "#292524",
-        "muted": "#78716C",
-        "border": "#E7E0D4",
-        "accent": "#B45309",
-        "accent_on": "#FFFDF8",
-        "danger": "#B91C1C",
-        "danger_on": "#FFFDF8",
-        "log_bg": "#FFFDF8",
-        "log_fg": "#292524",
-        "log_err": "#B91C1C",
-        "tab_selected_bg": "#B45309",
-        "tab_selected_fg": "#FFFDF8",
-        "tab_bg": "#EDE6D8",
-        "tab_fg": "#44403C",
+        "foreground": "#26221D",
+        "muted": "#8C8272",
+        "border": "#E2D9C8",
+        "accent": "#C05A2B",
+        "accent_on": "#FFF8EE",
+        "danger": "#B3402F",
+        "danger_on": "#FFF8EE",
+        "btn_primary_bg": "#1E8A5C",
+        "btn_primary_fg": "#FFFFFF",
+        "btn_danger_bg": "#E68A92",
+        "btn_danger_fg": "#6E2B2B",
+        "log_bg": "#FBF7EE",
+        "log_fg": "#26221D",
+        "log_err": "#B3402F",
+        "tab_selected_bg": "#C05A2B",
+        "tab_selected_fg": "#FFF8EE",
+        "tab_bg": "#EAE3D1",
+        "tab_fg": "#5C5346",
         "entry_bg": "#FFFFFF",
-        "entry_fg": "#292524",
-        "select_bg": "#B45309",
-        "select_fg": "#FFFDF8",
-        "status_bg": "#EDE6D8",
-        "status_fg": "#292524",
-        "header_bg": "#F7F3EA",
-        "badge_bg": "#FED7AA",
-        "badge_fg": "#9A3412",
-        "tooltip_bg": "#FFFDF8",
-        "tooltip_fg": "#292524",
-        "step_done_fg": "#B45309",
-        "step_next_fg": "#292524",
-        "step_idle_fg": "#A8A29E",
-        "step_pill_bg": "#FFFDF8",
-        "step_pill_fg": "#292524",
-        "step_pill_outline": "#E7E0D4",
+        "entry_fg": "#26221D",
+        "select_bg": "#C05A2B",
+        "select_fg": "#FFF8EE",
+        "status_bg": "#EAE3D1",
+        "status_fg": "#26221D",
+        "header_bg": "#F5F0E6",
+        "badge_bg": "#E6EC8C",
+        "badge_fg": "#4C4A22",
+        "tooltip_bg": "#FFFFFF",
+        "tooltip_fg": "#26221D",
+        "step_done_fg": "#C05A2B",
+        "step_next_fg": "#26221D",
+        "step_idle_fg": "#A2957F",
+        "step_pill_bg": "#FFFFFF",
+        "step_pill_fg": "#26221D",
+        "step_pill_outline": "#E2D9C8",
     },
     "contrast": {
         "name": "contrast",
@@ -401,6 +405,11 @@ def build_qss(pal: dict, tier: str = "m") -> str:
     danger, danger_on = pal["danger"], pal["danger_on"]
     entry_bg, entry_fg = pal["entry_bg"], pal["entry_fg"]
     select_bg, select_fg = pal["select_bg"], pal["select_fg"]
+    # 动作按钮可独立于强调色（海报风：主按钮绿 / 停止粉）；缺省跟随 accent/danger
+    pbg = pal.get("btn_primary_bg", accent)
+    pfg = pal.get("btn_primary_fg", accent_on)
+    dbg = pal.get("btn_danger_bg", danger)
+    dfg = pal.get("btn_danger_fg", danger_on)
     return f"""
 * {{
     font-family: "Microsoft YaHei UI";
@@ -461,13 +470,13 @@ QPushButton:disabled {{
     border-color: {border};
 }}
 QPushButton[kind="primary"] {{
-    background: {accent};
-    color: {accent_on};
-    border: 1px solid {accent};
+    background: {pbg};
+    color: {pfg};
+    border: 1px solid {pbg};
     font-weight: bold;
 }}
-QPushButton[kind="primary"]:hover  {{ background: {accent}; }}
-QPushButton[kind="primary"]:pressed {{ background: {accent}; }}
+QPushButton[kind="primary"]:hover  {{ background: {pbg}; }}
+QPushButton[kind="primary"]:pressed {{ background: {pbg}; }}
 QPushButton[kind="primary"]:disabled {{
     background: {elev};
     color: {muted};
@@ -475,13 +484,13 @@ QPushButton[kind="primary"]:disabled {{
     font-weight: normal;
 }}
 QPushButton[kind="danger"] {{
-    background: {danger};
-    color: {danger_on};
-    border: 1px solid {danger};
+    background: {dbg};
+    color: {dfg};
+    border: 1px solid {dbg};
     font-weight: bold;
 }}
-QPushButton[kind="danger"]:hover  {{ background: {danger}; }}
-QPushButton[kind="danger"]:pressed {{ background: {danger}; }}
+QPushButton[kind="danger"]:hover  {{ background: {dbg}; }}
+QPushButton[kind="danger"]:pressed {{ background: {dbg}; }}
 QPushButton[kind="danger"]:disabled {{
     background: {elev};
     color: {muted};
