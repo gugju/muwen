@@ -613,9 +613,17 @@ QProgressBar::chunk {{
 }}
 QTableWidget, QTreeWidget {{
     background: {surf};
+    alternate-background-color: {pal['tab_bg']};
     color: {fg};
     border: 1px solid {border};
     gridline-color: {border};
+    selection-background-color: {select_bg};
+    selection-color: {select_fg};
+}}
+QListWidget {{
+    background: {surf};
+    color: {fg};
+    border: 1px solid {border};
     selection-background-color: {select_bg};
     selection-color: {select_fg};
 }}

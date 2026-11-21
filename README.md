@@ -3,16 +3,36 @@
 > 一站式 YOLO 检测数据集制作与训练 GUI 工具 —— 从视频到模型的完整闭环
 
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
-![GUI](https://img.shields.io/badge/GUI-tkinter-009688)
+![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-3.3-brightgreen)
+![Version](https://img.shields.io/badge/Version-3.4-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
 
+当前 Qt 版支持在③选择 **labelImg / Labelme**，并在④/⑦选择 **目标检测 / 实例分割 SEG**。
+标注可在 YOLO 检测 TXT、YOLO SEG TXT、VOC XML、Labelme JSON 之间转换；矩形不能自动补成真实分割轮廓。
+详细操作及限制见 [标注与训练任务指南](docs/annotation-workflow.md)。
+
+④/⑦也可直接选择「外部已标注数据集」，分别指定图片目录、标签目录和数据集自己的类别文件，无需先走①～③。支持标签放在其他位置；见 [外部数据集使用指南](docs/external-dataset.md)。
+
+③/⑥也支持选择外部图片、标签和类别文件，使用 labelImg / Labelme 微调已有框或轮廓。启动前确认保存位置并备份原标签，编辑关闭后自动读取结果；见 [外部标注微调指南](docs/external-annotation.md)。
+
+顶部新增「模型应用」工作区：加载本地检测/SEG模型，对 USB 摄像头或本地视频显示当前数量，并按所选类别的出现事件保存截图/JSON。不是累计计数或个体跟踪；详细操作与验证边界见 [实时检测指南](docs/live-detection.md)。
+
+「模型应用」也支持单张图片 / 图片文件夹自动标注，独立保存 YOLO 标签、类别表与预览，可转到③/⑥人工微调。操作与输出说明见 [图片自动标注指南](docs/image-annotations.md)。
+
+新增「OpenCV 人工画框」试验入口：不加载模型，在独立 OpenCV 窗口画框、移动、缩放、删除、撤销和切换类别，可仅读取已有检测框。**本版不保存任何标签或预览，退出后编辑丢弃**；见 [OpenCV 人工画框指南](docs/opencv-manual-annotations.md)。
+
+顶部新增独立「传统机器学习」工作区，支持 **整图分类（类别文件夹）** 和 **目标定位＋分类（Pascal VOC XML）**：HOG＋HSV 颜色特征、OpenCV 线性 SVM，定位使用多尺度滑窗与 NMS。可直接打开人工画框窗口按 S 保存 VOC；训练模型和预测结果另存，原 YOLO 流程保留。详见 [传统机器学习使用指南](docs/classic-ml.md)。这是针对用户样本训练的第一版，不是通用物体识别或实时检测的准确率保证。
+
 ## 特性
 
-- 🖥️ **图形界面**：7 个页签对应完整工作流，中文界面，零代码操作；**v3.2 深/浅双主题**（顶栏一键切换，主动作/停止按钮分色）
+- 🖥️ **图形界面**：PySide6/Qt，7 个页签，5 套主题，窗口三档自适应，主动作/停止按钮分色
+- 🏷️ **可选外部标注软件**：labelImg 标矩形框；Labelme 标矩形或多边形，保存关闭后自动读取结果
+- 🔀 **任务与格式选择**：训练时选择检测 / SEG，模型按任务切换并分别记忆；训练数据另存副本，原标注保留
+- 📂 **外部数据集**：图片/标签目录独立选择，自动识别 YAML/TXT 类别，开训前检查配对；保留现有 train/val 划分，原文件不改动
+- ✏️ **外部标注微调**：③/⑥选择具体图片/标签文件夹，直接打开已有框；自动备份、保存同步，平铺目录和独立标签路径均支持
 - 📹 **视频抽帧**：按每秒 N 帧采样，支持**相似帧去重**（跳过几乎相同的帧，减少重复标注量），自动处理中文文件名/路径
 - 🏷️ **半自动标注**：先用少量数据训练初版模型，再自动预测剩余图片生成标注框，人工只需微调
 - 🤖 **一键训练**：**多模型排队对比训练**（勾选多个模型顺序训练，结束后自动输出 mAP 对比汇总表）；训练参数图形化配置——基础参数（epochs/imgsz/batch 等）+ **高级选项**（点开可调学习率 lr0/lrf、数据增强 mosaic/fliplr/degrees、权重衰减、cos_lr、device、seed，每个参数带 **❓ 悬停详细中文介绍**，留空用默认值）；后台子进程运行，可随时停止
@@ -46,10 +66,11 @@ conda activate yolo
 # 2. 安装依赖
 pip install -r requirements.txt
 
-# 3. 安装标注工具 labelImg（独立环境可选）
+# 3. 安装所需标注工具（建议独立环境，避免 Qt 依赖冲突）
 conda create -n labelimg -y
 conda activate labelimg
 pip install labelimg
+# 如需多边形，请另在合适的独立环境安装：pip install labelme
 ```
 
 ### 运行
@@ -61,28 +82,45 @@ conda activate yolo
 python yolo_tool.py
 ```
 
-> 环境路径全自动探测（优先名为 `yolo` 的 conda 环境），clone 下来即可运行；
-> 探测失败时 GUI 启动日志会给出明确指引，手动修改 config.json 即可。
+> 环境由客户自行准备。启动器先检查 GUI 所需的 PySide6 / Pillow，缺失时给出安装指引。
+> 在③可以选择训练 Python、标注软件及其路径；GUI 环境和训练环境可分别配置。
+> GPU 训练请先按 PyTorch 官网安装匹配显卡/驱动的版本，工具不会自动安装。
 >
-> ⚠️ 若预训练权重（yolov8n.pt 等）不在工具目录，ultralytics 会自动联网下载；
-> 无法联网的环境需手动把 .pt 文件放入工具目录。
+> ⚠️ 当前 GUI 的训练/预测任务禁止隐式下载或安装。预训练权重需提前下载到工具目录，或用「浏览」选择本地文件。
+> GPU AMP 检查需要完整的本地 yolo26n.pt。安装指引链接需网络访问，但数据处理、转换和本地训练不依赖联网。
 
 ### 使用步骤
 
 1. 顶部选择**项目根目录**（空文件夹，所有产物自动组织在其下）
 2. 页签① 选视频文件夹 → 设置每秒帧数 → 抽帧
 3. 页签② 设置抽取比例/类别名 → 执行抽取（自动生成 train/val 和 classes.txt）
-4. 页签③ 打开 labelImg 标注 train / val 图片
-5. 页签④ 配置模型与超参数 → 开始第一次训练
+4. 页签③ 选择 labelImg / Labelme，标注 train / val 图片，保存并关闭外部软件
+5. 页签④ 选择检测 / SEG 任务及对应模型与参数 → 开始第一次训练
 6. 页签⑤ 刷新选择 best.pt → 预测剩余图片（txt 自动回填）
-7. 页签⑥ 微调预测框 → 执行最终划分（70/20/10 复制模式，原件不动）
-8. 页签⑦ 对最终数据集进行第二次训练
+7. 页签⑥ 用所选软件微调（多边形必须用 Labelme）→ 最终划分（70/20/10 复制模式）
+8. 页签⑦ 再选择检测 / SEG，对最终数据集进行第二次训练
 
 ## 项目结构
 
 ```
-├── yolo_tool.py        # GUI 主程序（tkinter，7页签）
+├── yolo_tool.py        # GUI 主程序（PySide6/Qt，7页签）
 ├── tool_core.py        # 核心逻辑层（抽帧/划分/训练/预测，可独立命令行使用）
+├── annotation_io.py    # 检测/SEG标注转换、校验、训练副本
+├── dataset_sources.py  # 外部图片/标签路径和类别文件只读解析
+├── editor_sources.py   # 外部标注微调校验、修改前快照、编辑准备与同步
+├── annotation_tools.py # labelImg / Labelme 路径与启动适配
+├── annotation_dialogs.py # Qt 转换窗口与环境指引
+├── task_jobs.py        # 新检测/SEG训练及预测入口（保持 tool_core 不变）
+├── environment_check.py # 固定盘/Conda/venv发现、依赖/GPU/权重体检
+├── environment_probe.py # 隔离子进程读取包版本与运行检查
+├── environment_dialog.py # Qt 环境选择与体检报告
+├── live_page.py        # 模型应用/实时检测 Qt 工作区
+├── live_worker.py      # 独立环境中的模型加载、USB/视频推理及停止协议
+├── image_annotations.py # 单图/文件夹自动标注、原编号导出、进度和独立输出
+├── live_events.py      # 当前帧数量、出现事件规则与原子留档
+├── qt_theme.py         # Qt 主题
+├── qt_charts.py        # 检测框/轮廓训练指标对比
+├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
 ├── TECH_DOC.md         # 技术交接文档（架构、协议、踩坑记录）
 ├── requirements.txt    # Python 依赖
@@ -91,7 +129,7 @@ python yolo_tool.py
 
 ## 技术架构
 
-双进程模型：GUI（tkinter）负责交互与轻量文件操作；抽帧/训练/预测等重活在**子进程**中运行，stdout 流式回传日志，互不阻塞、崩溃隔离。详见 [TECH_DOC.md](TECH_DOC.md)。
+双进程模型：GUI（Qt 主线程）负责交互；抽帧/训练/预测在**子进程**中运行，stdout 流式回传日志。标注转换及结果同步通过工作线程执行、队列回到 Qt 主线程。详见 [TECH_DOC.md](TECH_DOC.md)。
 
 ## 目录产物约定
 
@@ -104,6 +142,8 @@ P:\
 ├── rest_labels/      # 预测标签回填
 ├── final_dataset/    # 最终数据集（70/20/10）
 ├── predict_out/      # 预测可视化输出
+├── training_data/    # 各任务的训练副本（图片/标签复制，需预留磁盘空间）
+├── annotation_exports/ # 格式转换另存产物
 └── result/           # 训练 runs（best.pt 等）
 ```
 
@@ -111,10 +151,14 @@ P:\
 
 | 问题 | 解决 |
 |---|---|
-| 训练报 ConnectionError | 权重文件不在本地且无法联网，把 .pt 拷入工具目录 |
-| labelImg 打不开 | 页签③点「自动检测路径」重新定位 |
+| 本地模型不存在 | 先下载完整权重，再拷入工具目录或浏览选择；不会自动下载 |
+| 标注软件打不开 | 在③选择软件，点「自动定位所选标注软件」；缺失时查看安装指引 |
+| 环境不在常见位置 | ③点「环境自动识别与体检…」，补充扫描目录；选择候选后体检、应用 |
+| SEG 提示只有检测框 | 用 Labelme 补画真实多边形，不能从矩形恢复真实轮廓 |
 | 显存不足 | 调小 batch 或 imgsz |
 | 运行产物误删 | config.json 会自动备份（.bak） |
+
+③新增环境体检可发现不同盘的 Python、Conda、venv 与标注启动器，读取包版本、实际加载训练依赖、测试 CUDA 运算，并检查④/⑦所选本地权重。扫描/体检不改路径；只有点击「应用所选路径」才保存。支持取消与复制报告，不自动安装或下载。详见 [环境体检指南](docs/environment-check.md)。
 
 ## 许可证
 

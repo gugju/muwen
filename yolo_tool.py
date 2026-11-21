@@ -16,6 +16,7 @@ YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 import html
 import json
 import os
+from pathlib import Path
 import queue
 import shutil
 import subprocess
@@ -29,10 +30,19 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLayout, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QScrollArea, QSpinBox, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+    QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 import qt_charts
 import qt_theme
+import annotation_dialogs
+import annotation_io
+import annotation_tools
+import dataset_sources
+import editor_sources
+import environment_dialog
+import live_page
+import classic_page
+import task_jobs
 import tool_core as core
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -103,23 +113,30 @@ DEFAULT_CONFIG = {
     # 环境路径留空 = 首次启动自动探测（find_python_exe / find_labelimg_exe）
     "python_exe": "",
     "labelimg_exe": "",
+    "labelme_exe": "",
+    "annotation_editor": "labelimg",
     "project_root": "",
     "recent_projects": [],
     "classes_text": "gangzhu",
     "ui": {"theme": "paper"},
+    "live": {},
     "tab1": {"video_dir": "", "fps": 5.0,
              "dedup_on": False, "dedup_threshold": 90},
     "tab2": {"sample_ratio": 0.2, "inner_train_ratio": 0.7},
-    "tab4": {"models": ["yolov8n.pt"], "epochs": 300, "imgsz": 224, "batch": 32,
+    "tab3": {"annotation_source": "project", "external_annotation": {}},
+    "tab4": {"data_source": "project", "external_dataset": {},
+             "task": "detect", "models": ["yolov8n.pt"], "epochs": 300, "imgsz": 224, "batch": 32,
              "patience": 50, "copy_paste": 0.3, "workers": 2, "cache_ram": False,
              "adv_show": False,
              "adv": {"lr0": "", "lrf": "", "weight_decay": "", "mosaic": "",
                      "fliplr": "", "degrees": "", "cos_lr": True,
                      "device": "", "seed": ""}},
     "tab5": {"conf": 0.25},
-    "tab6": {"r_train": 0.7, "r_val": 0.2, "empty_bg": False,
+    "tab6": {"annotation_source": "project", "external_annotation": {},
+             "r_train": 0.7, "r_val": 0.2, "empty_bg": False,
              "empty_warn_ratio": 0.3},
-    "tab7": {"models": ["yolov8n.pt"], "epochs": 300, "imgsz": 224, "batch": 32,
+    "tab7": {"data_source": "project", "external_dataset": {},
+             "task": "detect", "models": ["yolov8n.pt"], "epochs": 300, "imgsz": 224, "batch": 32,
              "patience": 50, "copy_paste": 0.3, "workers": 2, "cache_ram": False,
              "adv_show": False,
              "adv": {"lr0": "", "lrf": "", "weight_decay": "", "mosaic": "",
@@ -129,6 +146,7 @@ DEFAULT_CONFIG = {
 
 # 预设模型下拉值（多选）
 PRESET_MODELS = ["yolov8n.pt", "yolov8s.pt", "yolo11n.pt", "yolo11s.pt"]
+PRESET_SEG_MODELS = ["yolov8n-seg.pt", "yolov8s-seg.pt", "yolo11n-seg.pt", "yolo11s-seg.pt"]
 
 # 高级参数详细说明（悬停 ❓ 显示）
 ADV_DESCRIPTIONS = {
@@ -512,6 +530,7 @@ class App(QMainWindow):
         self.stop_buttons = {}           # name -> button
         self.train_tabs_meta = {}        # tab4/tab7 -> yaml kind
         self._train_vars = {}            # tab4/tab7 -> 控件集合
+        self._annotation_vars = {}       # tab3/tab6 -> 外部标注路径
         self._last_save_dir = ""
         self._on_done_hook = None
         self._train_batch = None         # 多模型对比: [{model, save_dir, elapsed}]
@@ -523,6 +542,9 @@ class App(QMainWindow):
         self._compare_win = None
         self._py_checked = None
         self._py_ok = False
+        self._light_busy = False
+        self._editor_proc = None
+        self._conversion_dialog = None
 
         self.theme_mode = qt_theme.normalize_mode(
             self.get_ui_cfg().get("theme", "dark"))
@@ -739,6 +761,9 @@ class App(QMainWindow):
         except Exception:
             self._step_done = [False] * 7
         pal = self.pal or qt_theme.get_palette(self.theme_mode)
+        if getattr(self, "workspace_bar", None):
+            self.workspace_bar.apply_palette(pal, self._tier)
+            self.workspace_bar.set_selected(self.workspace_stack.currentIndex())
         next_idx = next((i for i, d in enumerate(self._step_done) if not d), None)
         sel_idx = self.nb.currentIndex()
         self.seg_bar.apply_palette(pal, self._tier)
@@ -848,25 +873,51 @@ class App(QMainWindow):
         for name, b in self.stop_buttons.items():
             b.setEnabled(bool(busy) and name == stop_name)
         if getattr(self, "qa_stop_btn", None):
-            self.qa_stop_btn.setEnabled(bool(busy))
+            self.qa_stop_btn.setEnabled(bool(busy) and stop_name is not None)
+        self._annotation_busy = bool(busy)
+        self._refresh_external_split_guard()
+        if getattr(self, "classic_page", None):
+            self.classic_page.set_external_busy(busy)
 
     def save_config_from_widgets(self):
         c = self.cfg
+        if getattr(self, "live_page", None):
+            c["live"] = self.live_page.get_config()
+        if getattr(self, "classic_page", None):
+            c["classic_ml"] = self.classic_page.get_config()
         c["project_root"] = self.cb_root.currentText().strip()
         c["classes_text"] = self.txt_classes.toPlainText().strip()
         c["labelimg_exe"] = self.ed_labelimg.text().strip()
+        c["labelme_exe"] = self.ed_labelme.text().strip()
+        c["annotation_editor"] = self.cb_editor.currentData()
+        c["python_exe"] = self.ed_python.text().strip()
+        # GUI 与训练可使用不同环境，启动器不要误用缺少 Qt 的训练环境。
+        gui_py = sys.executable
+        if gui_py.lower().endswith("pythonw.exe"):
+            gui_py = os.path.join(os.path.dirname(gui_py), "python.exe")
+        c["gui_python_exe"] = gui_py
         c["tab1"].update({"video_dir": self.ed_video_dir.text().strip(),
                           "fps": float(self.sp_fps.value()),
                           "dedup_on": bool(self.ck_dedup.isChecked()),
                           "dedup_threshold": float(self.sp_dedup_th.value())})
         c["tab2"].update({"sample_ratio": float(self.sp_sample.value()),
                           "inner_train_ratio": float(self.sp_inner.value())})
+        for key, v in self._annotation_vars.items():
+            c[key].update({"annotation_source": v["mode"].currentData(),
+                "external_annotation": dict({k: ed.text().strip() for k, ed in v["paths"].items()},
+                                            split=v["split"].currentData())})
         for key in ("tab4", "tab7"):
             v = self._train_vars.get(key)
             if v is None:
                 continue
             adv, _ = self._collect_adv(v)
+            task = v["task"].currentData()
+            v["task_models"][task] = self._collect_models(v)
             c[key].update({
+                "data_source": v["data_source"].currentData(),
+                "external_dataset": {k: ed.text().strip() for k, ed in v["source_paths"].items()},
+                "task": task,
+                "models_by_task": v["task_models"],
                 "models": self._collect_models(v),
                 "epochs": int(v["epochs"].value()),
                 "imgsz": int(v["imgsz"].value()),
@@ -903,6 +954,10 @@ class App(QMainWindow):
         self.cb_root.setCurrentText(c["project_root"])
         self.txt_classes.setPlainText(c["classes_text"])
         self.ed_labelimg.setText(c["labelimg_exe"])
+        self.ed_labelme.setText(c.get("labelme_exe", ""))
+        self.ed_python.setText(c["python_exe"])
+        index = self.cb_editor.findData(c.get("annotation_editor", "labelimg"))
+        self.cb_editor.setCurrentIndex(max(0, index))
         t1, t2 = c["tab1"], c["tab2"]
         self.ed_video_dir.setText(t1["video_dir"])
         self.sp_fps.setValue(float(t1["fps"]))
@@ -913,11 +968,21 @@ class App(QMainWindow):
         for key in ("tab4", "tab7"):
             t = c.get(key, {})
             v = self._train_vars[key]
+            source_cfg = t.get("external_dataset", {}) or {}
+            for k, ed in v["source_paths"].items():
+                ed.setText(str(source_cfg.get(k, "")))
+            v["data_source"].setCurrentIndex(max(0, v["data_source"].findData(t.get("data_source", "project"))))
+            self._on_training_source_changed(key)
             saved = t.get("models", []) or []
-            for m, ck in v["model_cbs"]:
-                ck.setChecked(m in saved)
-            v["custom"].setText(",".join(x for x in saved
-                                         if x not in PRESET_MODELS))
+            task = t.get("task", "detect")
+            if task not in ("detect", "segment"):
+                task = "detect"
+            v["task_models"] = dict(t.get("models_by_task", {}) or {})
+            v["task_models"][task] = saved
+            v["task"].blockSignals(True)
+            v["task"].setCurrentIndex(v["task"].findData(task))
+            v["task"].blockSignals(False)
+            self._on_training_task_changed(key)
             for k in ("epochs", "imgsz", "batch", "patience",
                       "copy_paste", "workers"):
                 v[k].setValue(DEFAULT_CONFIG[key][k])
@@ -944,8 +1009,18 @@ class App(QMainWindow):
         if not (0.05 <= ewr <= 0.95):
             ewr = 0.3
         self.sp_empty_warn.setValue(ewr)
+        for key, v in self._annotation_vars.items():
+            saved = c.get(key, {})
+            paths = saved.get("external_annotation", {}) or {}
+            for field, edit in v["paths"].items():
+                edit.setText(str(paths.get(field, "")))
+            v["split"].setCurrentIndex(max(0, v["split"].findData(paths.get("split", "train"))))
+            v["mode"].setCurrentIndex(max(0, v["mode"].findData(saved.get("annotation_source", "project"))))
+            self._on_annotation_source_changed(key)
         self._update_preview2()
         self._update_preview6()
+        self.live_page.load_config(c.get("live", {}) or {})
+        self.classic_page.load_config(c.get("classic_ml", {}) or {})
 
     # 路径派生辅助
     def p_root(self):
@@ -969,18 +1044,20 @@ class App(QMainWindow):
 
     def validate_python_exe(self):
         """验证 python_exe 存在且确实装有 ultralytics（结果缓存，避免反复启动子进程）"""
-        py = self.cfg["python_exe"]
+        py = self.ed_python.text().strip()
+        if py.lower().endswith("pythonw.exe"):
+            py = os.path.join(os.path.dirname(py), "python.exe")
+            self.ed_python.setText(py)
+        self.cfg["python_exe"] = py
         if not py or not os.path.isfile(py):
-            msg_error(self, "错误",
-                      f"Python 解释器不存在:\n{py}\n\n"
-                      "请修改 config.json 的 python_exe，指向装有 ultralytics "
-                      "的 python.exe")
+            annotation_dialogs.show_environment_help(
+                self, "training", f"训练 Python 不存在: {py}\n请在③标注与环境设置中选择解释器。", py)
             return False
         if self._py_checked == py:
             return self._py_ok
         try:
             r = subprocess.run(
-                [py, "-c", "import ultralytics"],
+                [py, "-c", "import ultralytics; from PIL import Image"],
                 capture_output=True, timeout=20,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._py_ok = (r.returncode == 0)
@@ -988,9 +1065,9 @@ class App(QMainWindow):
             self._py_ok = False
         self._py_checked = py
         if not self._py_ok:
-            msg_error(self, "错误",
-                      f"该 Python 环境里没有 ultralytics:\n{py}\n\n"
-                      "请修改 config.json 的 python_exe，指向正确的 conda 环境")
+            self._py_checked = None  # 安装后下次点击即可重试，不缓存缺依赖状态。
+            annotation_dialogs.show_environment_help(
+                self, "training", f"所选环境缺少 ultralytics / Pillow，或依赖无法加载:\n{py}", py)
         return self._py_ok
 
     # ---------------- UI 构建 ---------------- #
@@ -1024,6 +1101,15 @@ class App(QMainWindow):
         title_row.addWidget(self.cb_theme)
         hlay.addLayout(title_row)
 
+        self.workspace_bar = SegmentedBar(
+            ["训练工作流", "模型应用", "传统机器学习"], on_select=self._switch_workspace)
+        hlay.addWidget(self.workspace_bar)
+
+        self.training_context = QWidget()
+        context_layout = QVBoxLayout(self.training_context)
+        context_layout.setContentsMargins(0, 0, 0, 0)
+        context_layout.setSpacing(6)
+
         root_row = QHBoxLayout()
         root_row.addWidget(mk_label(header, "项目根目录", "muted"))
         self.cb_root = QComboBox(header)
@@ -1033,12 +1119,21 @@ class App(QMainWindow):
         root_row.addWidget(self.cb_root, 1)
         btn_browse = make_btn(header, "浏览…", on_click=self.browse_root)
         root_row.addWidget(btn_browse)
-        hlay.addLayout(root_row)
+        context_layout.addLayout(root_row)
         self.cb_root.lineEdit().textChanged.connect(
             lambda *_a: self._on_root_changed())
 
-        hlay.addLayout(self._build_step_indicator(header))
+        context_layout.addLayout(self._build_step_indicator(self.training_context))
+        hlay.addWidget(self.training_context)
         root_lay.addWidget(header)
+
+        self.workspace_stack = QStackedWidget()
+        root_lay.addWidget(self.workspace_stack, 1)
+        training_page = QWidget()
+        self.workspace_stack.addWidget(training_page)
+        root_lay = QVBoxLayout(training_page)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(4)
 
         # —— 分段选择器式页签条（通栏色块，选中项方块）——
         seg_wrap = QHBoxLayout()
@@ -1101,6 +1196,44 @@ class App(QMainWindow):
         self.status_label = mk_label(central, "空闲", "status")
         root_lay.addWidget(self.status_label)
         self._progress_mode = None  # ("epoch", cur, total) | ("raw", cur, total) | None
+        self.live_page = live_page.LivePage(self)
+        self.workspace_stack.addWidget(self.live_page)
+        self.classic_page = classic_page.ClassicPage(self)
+        self.workspace_stack.addWidget(self.classic_page)
+
+    def _switch_workspace(self, index):
+        self.workspace_stack.setCurrentIndex(index)
+        self.training_context.setVisible(index == 0)
+        self.workspace_bar.set_selected(index)
+
+    def show_live_detection(self, model=""):
+        self._switch_workspace(1)
+        if model and not self.live_page.is_running:
+            self.live_page.ed_model.setText(model)
+
+    def review_image_annotations(self, session_dir, key):
+        """只填写微调来源；不自动启动编辑器，仍走确认与原标签快照。"""
+        if self.runner.is_running or self._light_busy:
+            raise ValueError("任务仍在运行，请停止或等待完成后再微调")
+        if key not in ("tab3", "tab6"):
+            raise ValueError("请选择③或⑥微调")
+        session = Path(session_dir).resolve()
+        source = editor_sources.resolve(str(session / "images"), str(session / "labels"), str(session / "classes.txt"))
+        report = editor_sources.inspect(source)
+        if not report["images"]:
+            raise ValueError("没有已完成的图片标注可供微调")
+        v = self._annotation_vars[key]
+        v["paths"]["dataset_root"].clear()
+        for field in ("images_dir", "labels_dir", "classes_file"):
+            v["paths"][field].setText(str(source[field]))
+        v["mode"].setCurrentIndex(v["mode"].findData("external"))
+        if report["polygons"]:
+            self.cb_editor.setCurrentIndex(self.cb_editor.findData("labelme"))
+        self._switch_workspace(0)
+        self._goto_tab(2 if key == "tab3" else 5)
+        self.save_config_from_widgets()
+        editor_hint = "已选择 Labelme 保留真实轮廓。" if report["polygons"] else ""
+        v["status"].setText(f"已接入图片自动标注结果（{report['images']} 张）。{editor_hint}请检查后打开编辑器复核；修改前仍会备份标签。")
 
     def _wrap_scroll(self, content):
         """页签内容包一层滚动区：窗口不够高时滚动而不是压扁控件"""
@@ -1281,6 +1414,8 @@ class App(QMainWindow):
         self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[1])
 
     def on_move20(self):
+        if self._light_busy or self.runner.is_running:
+            return
         root = self.require_root()
         if root is None:
             return
@@ -1311,6 +1446,7 @@ class App(QMainWindow):
             return
         self.save_config_from_widgets()
         self.status_label.setText("正在抽取…")
+        self._light_busy = True
         self.set_busy(True)
         self.log(f"▶ 抽取: {imgs_all} → {ds}")
 
@@ -1334,6 +1470,7 @@ class App(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _finish_light(self, code, what):
+        self._light_busy = False
         self.set_busy(False)
         self.status_label.setText("空闲")
         if code == 0:
@@ -1348,12 +1485,37 @@ class App(QMainWindow):
         f = QWidget()
         lay = QVBoxLayout(f)
         lay.setContentsMargins(10, 10, 10, 10)
-        lf = QGroupBox("labelImg 路径")
+        lf = QGroupBox("选择标注软件")
         gl = QVBoxLayout(lf)
+        choice = QHBoxLayout()
+        choice.addWidget(QLabel("使用标注软件:"))
+        self.cb_editor = QComboBox()
+        self.cb_editor.addItem("labelImg · 矩形框（YOLO / VOC）", "labelimg")
+        self.cb_editor.addItem("Labelme · 矩形 / 多边形（JSON）", "labelme")
+        choice.addWidget(self.cb_editor, 1)
+        choice.addWidget(make_btn(lf, "安装指引", on_click=self.on_environment_help))
+        gl.addLayout(choice)
+        path_group = QGroupBox("路径与环境设置（客户自备）")
+        paths = QVBoxLayout(path_group)
         self.ed_labelimg = QLineEdit()
-        gl.addLayout(self._path_row(lf, "labelImg路径:", self.ed_labelimg))
-        btn_detect = make_btn(lf, "自动检测路径", on_click=self.on_detect_labelimg)
-        gl.addWidget(btn_detect, 0, Qt.AlignLeft)
+        paths.addLayout(self._path_row(path_group, "labelImg路径:", self.ed_labelimg,
+                                   lambda: self._browse_executable(self.ed_labelimg)))
+        self.ed_labelme = QLineEdit()
+        paths.addLayout(self._path_row(path_group, "Labelme路径:", self.ed_labelme,
+                                   lambda: self._browse_executable(self.ed_labelme)))
+        self.ed_python = QLineEdit()
+        paths.addLayout(self._path_row(path_group, "训练Python:", self.ed_python,
+                                   lambda: self._browse_executable(self.ed_python)))
+        # 可执行文件选择，不能复用目录浏览按钮。
+        for edit in (self.ed_labelimg, self.ed_labelme):
+            edit.setPlaceholderText("选择对应环境 Scripts 下的 .exe；缺失时提供安装指引")
+        buttons = QHBoxLayout()
+        buttons.addWidget(make_btn(lf, "自动定位所选标注软件", on_click=self.on_detect_editor))
+        self.btn_environment = make_btn(path_group, "环境自动识别与体检…", "primary", self.on_check_environment)
+        buttons.addWidget(self.btn_environment)
+        self.start_buttons.append(self.btn_environment)
+        buttons.addStretch(1)
+        paths.addLayout(buttons)
         lay.addWidget(lf)
 
         bf = QGroupBox("打开标注")
@@ -1367,10 +1529,23 @@ class App(QMainWindow):
         bl.addWidget(self.btn_lbl_val)
         self.start_buttons.append(self.btn_lbl_val)
         bl.addStretch(1)
+        lay.addWidget(self._make_annotation_source_panel("tab3", "标注数据来源"))
+        self._annotation_vars["tab3"]["project_frame"] = bf
         lay.addWidget(bf)
 
-        tip = ("说明：labelImg 会自动加载对应图片目录和 classes.txt，标签保存在同级 labels 目录。\n"
-               "标注完成后进入步骤④第一次训练。")
+        conversions = QHBoxLayout()
+        self.btn_convert = make_btn(f, "标注格式转换…", "primary", self.open_annotation_conversion)
+        conversions.addWidget(self.btn_convert)
+        self.start_buttons.append(self.btn_convert)
+        self.btn_sync = make_btn(f, "读取外部标注结果", on_click=self.on_sync_annotations)
+        conversions.addWidget(self.btn_sync)
+        self.start_buttons.append(self.btn_sync)
+        conversions.addStretch(1)
+        lay.addLayout(conversions)
+        lay.addWidget(path_group)
+        tip = ("labelImg 可保存 YOLO 检测 TXT / VOC XML；Labelme 保存 JSON，支持真实多边形。\n"
+               "外部标注保存并关闭后自动读取结果；④/⑦训练时再选择检测或 SEG，原标注保留。\n"
+               "环境由客户自行安装；缺失时显示下载/安装指引，不会自动安装。")
         lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
         lay.addStretch(1)
         self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[2])
@@ -1379,7 +1554,7 @@ class App(QMainWindow):
         """浏览选择本地模型权重文件，追加到自定义输入框（逗号分隔、自动去重）"""
         paths, _ = QFileDialog.getOpenFileNames(
             self, "选择模型权重文件", "",
-            "PyTorch 权重 (*.pt);;ONNX 模型 (*.onnx);;所有文件 (*.*)")
+            "PyTorch 权重 (*.pt);;模型结构 (*.yaml);;所有文件 (*.*)")
         if not paths:
             return
         cur = [x.strip() for x in ed.text().split(",") if x.strip()]
@@ -1390,19 +1565,47 @@ class App(QMainWindow):
         ed.setText(", ".join(cur))
 
     def _resolve_labelimg(self):
-        exe = self.ed_labelimg.text().strip()
-        found = core.find_labelimg_exe(exe or None)
+        return self._resolve_editor("labelimg")
+
+    def _browse_executable(self, edit):
+        path, _ = QFileDialog.getOpenFileName(self, "选择可执行文件", edit.text(),
+                                             "可执行文件 (*.exe)")
+        if path:
+            edit.setText(os.path.normpath(path))
+
+    def on_environment_help(self):
+        annotation_dialogs.show_environment_help(
+            self, self.cb_editor.currentData(), python_exe=self.ed_python.text().strip())
+
+    def on_check_environment(self):
+        if self._light_busy or self.runner.is_running:
+            return
+        environment_dialog.EnvironmentDialog(self).exec()
+
+    def environment_app_dir(self):
+        return APP_DIR
+
+    def environment_model_requests(self):
+        requests = []
+        for key, context in (("tab4", "④"), ("tab7", "⑦")):
+            v = self._train_vars[key]
+            for model in self._collect_models(v):
+                requests.append({"path": model, "task": v["task"].currentData(),
+                                 "device": v["adv"]["device"].text().strip(), "context": context})
+        return requests
+
+    def _resolve_editor(self, editor):
+        edit = self.ed_labelme if editor == "labelme" else self.ed_labelimg
+        exe = edit.text().strip()
+        found = annotation_tools.find_editor(editor, exe, self.ed_python.text().strip())
         if found:
             if found != exe:
-                self.ed_labelimg.setText(found)
-                self.cfg["labelimg_exe"] = found
+                edit.setText(found)
+                self.cfg[editor + "_exe"] = found
             return found
-        d, _ = QFileDialog.getOpenFileName(self, "选择 labelImg.exe", "",
-                                           "可执行文件 (*.exe)")
-        if d:
-            self.ed_labelimg.setText(os.path.normpath(d))
-            self.cfg["labelimg_exe"] = os.path.normpath(d)
-            return os.path.normpath(d)
+        annotation_dialogs.show_environment_help(
+            self, editor, f"没有找到 {annotation_tools.EDITOR_LABELS[editor]}。\n"
+            "请自行安装，随后在本页选择 .exe 或点击自动定位。", self.ed_python.text().strip())
         return None
 
     def on_detect_labelimg(self):
@@ -1412,11 +1615,74 @@ class App(QMainWindow):
             self.log(f"labelImg 路径: {found}")
             msg_info(self, "成功", f"已定位 labelImg:\n{found}")
 
-    def _launch_labelimg(self, img_dir, lbl_dir, classes_txt, tag):
-        found = self._resolve_labelimg()
+    def on_detect_editor(self):
+        editor = self.cb_editor.currentData()
+        found = self._resolve_editor(editor)
+        if found:
+            self.save_config_from_widgets()
+            msg_info(self, "已定位标注软件", f"{annotation_tools.EDITOR_LABELS[editor]}:\n{found}")
+
+    def open_annotation_conversion(self):
+        if self._annotation_is_external("tab3"):
+            try:
+                source = self._external_annotation_source("tab3")
+            except annotation_io.AnnotationError as exc:
+                msg_error(self, "外部标注来源无效", str(exc))
+                return
+            self._conversion_dialog = annotation_dialogs.ConversionDialog(
+                self, source["images_dir"], source["labels_dir"], source["names"])
+            self._conversion_dialog.show()
+            return
+        root = self.p_root()
+        names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
+        if not names:
+            names = self.txt_classes.toPlainText().splitlines()
+        self._conversion_dialog = annotation_dialogs.ConversionDialog(
+            self, os.path.join(root, "dataset", "images", "train") if root else "",
+            os.path.join(root, "dataset", "labels", "train") if root else "", names)
+        self._conversion_dialog.show()
+
+    def on_sync_annotations(self):
+        if self._annotation_is_external("tab3"):
+            self.on_sync_external_annotations("tab3")
+            return
+        root = self.require_root()
+        if root is None or self._light_busy or self.runner.is_running:
+            return
+        names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
+        self._light_busy = True
+        self.set_busy(True)
+        self.status_label.setText("正在读取标注结果…")
+
+        def work():
+            try:
+                n = 0
+                for split in ("train", "val"):
+                    imgs = os.path.join(root, "dataset", "images", split)
+                    if os.path.isdir(imgs):
+                        n += annotation_io.sync_yolo_labels(
+                            imgs, os.path.join(root, "dataset", "labels", split), names)
+                imgs = os.path.join(root, "images_all")
+                labels = os.path.join(root, "rest_labels")
+                if os.path.isdir(imgs) and os.path.isdir(labels):
+                    n += annotation_io.sync_yolo_labels(imgs, labels, names)
+                self._call_ui(self.log, f"✔ 已读取外部标注结果，更新 {n} 个衍生 TXT；原 JSON/XML 保留")
+                self._call_ui(self._finish_light, 0, "读取标注")
+            except Exception as exc:
+                self._call_ui(self.log, str(exc), error=True)
+                self._call_ui(self._finish_light, 2, "读取标注")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _launch_labelimg(self, img_dir, lbl_dir, classes_txt, tag, *, external_source=None):
+        # 保留旧方法名以兼容既有调用，实际按界面选择启动外部工具。
+        if self._light_busy or self.runner.is_running:
+            return
+        editor = self.cb_editor.currentData()
+        found = self._resolve_editor(editor)
         if not found:
             return
-        if not os.path.isfile(classes_txt):
+        if external_source is None and not os.path.isfile(classes_txt):
             names = [ln.strip() for ln in
                      self.txt_classes.toPlainText().splitlines() if ln.strip()]
             if not names:
@@ -1426,24 +1692,68 @@ class App(QMainWindow):
             with open(classes_txt, "w", encoding="utf-8") as fo:
                 fo.write("\n".join(names) + "\n")
             self.log(f"已生成 classes.txt: {classes_txt}")
-        # labelImg 读取已有 YOLO 标签时只认保存目录里的 classes.txt，
-        # 缺失会 FileNotFoundError 闪退（⑥rest微调的预测标签场景必踩）
-        try:
-            os.makedirs(lbl_dir, exist_ok=True)
-            dst_classes = os.path.join(lbl_dir, "classes.txt")
-            if not os.path.isfile(dst_classes):
-                shutil.copyfile(classes_txt, dst_classes)
-        except Exception:
-            pass
         self.save_config_from_widgets()
+        self._light_busy = True
+        self.set_busy(True)
+        self.status_label.setText("正在准备外部标注…")
+
+        def work():
+            try:
+                if external_source is not None:
+                    prepared = editor_sources.prepare_edit(external_source, editor)
+                    names = prepared["names"]
+                    editor_classes = prepared["editor_classes"]
+                    self._call_ui(self.log, f"外部标注修改前备份: {prepared['backup']}")
+                    self._call_ui(self.log, f"微调保存目录: {lbl_dir} · 类别来源: {classes_txt}")
+                else:
+                    names = core.read_classes(classes_txt)
+                    annotation_io.seed_editor(img_dir, lbl_dir, names, editor)
+                    editor_classes = classes_txt
+                cmd = annotation_tools.editor_command(editor, found, img_dir, lbl_dir, editor_classes)
+                self._call_ui(self._start_annotation_editor, cmd, editor, img_dir, lbl_dir, names, tag)
+            except Exception as exc:
+                self._call_ui(self.log, str(exc), error=True)
+                self._call_ui(self._finish_light, 2, "准备标注")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_annotation_editor(self, cmd, editor, img_dir, lbl_dir, names, tag):
         try:
-            subprocess.Popen([found, img_dir, classes_txt, lbl_dir],
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self.log(f"▶ 已启动 labelImg ({tag}): {img_dir}")
-        except Exception as e:
-            msg_error(self, "启动失败", f"无法启动 labelImg:\n{e}")
+            self._editor_proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as exc:
+            self.log(f"启动标注软件失败: {exc}", error=True)
+            self._finish_light(2, "启动标注")
+            return
+        proc = self._editor_proc
+        self.status_label.setText(f"{annotation_tools.EDITOR_LABELS[editor]} 标注中 · 请保存并关闭")
+        self.log(f"▶ 已启动 {annotation_tools.EDITOR_LABELS[editor]} ({tag}): {img_dir}")
+
+        def wait_editor():
+            try:
+                output, _ = proc.communicate()
+                if proc.returncode == 0:
+                    n = annotation_io.sync_yolo_labels(img_dir, lbl_dir, names)
+                    self._call_ui(self.log, f"✔ 已读取标注结果，更新 {n} 个 TXT；原 JSON/XML 保留")
+                elif output:
+                    self._call_ui(self.log, output[-4000:], error=True)
+                self._call_ui(self._finish_annotation_editor, proc.returncode)
+            except Exception as exc:
+                self._call_ui(self.log, str(exc), error=True)
+                self._call_ui(self._finish_annotation_editor, 2)
+
+        threading.Thread(target=wait_editor, daemon=True).start()
+
+    def _finish_annotation_editor(self, code):
+        self._editor_proc = None
+        self._finish_light(code, "外部标注")
 
     def on_labelimg(self, split):
+        if self._annotation_is_external("tab3"):
+            self.on_external_annotation("tab3")
+            return
         root = self.require_root()
         if root is None:
             return
@@ -1456,14 +1766,240 @@ class App(QMainWindow):
             return
         self._launch_labelimg(img_dir, lbl_dir, classes_txt, split)
 
+    def _make_annotation_source_panel(self, key, title):
+        group = QGroupBox(title)
+        layout = QVBoxLayout(group)
+        mode = QComboBox()
+        mode.addItem("当前项目工作流", "project")
+        mode.addItem("外部已标注数据 · 修改原标签（自动备份）", "external")
+        layout.addWidget(mode)
+        external = QWidget()
+        grid = QGridLayout(external)
+        grid.setContentsMargins(0, 0, 0, 0)
+        paths = {}
+        for row, (field, label, placeholder) in enumerate((
+                ("dataset_root", "数据集根目录:", "可选；用于自动识别，如 D:/medical-pills"),
+                ("images_dir", "图片目录:", "具体 train / val / test 子目录，或平铺图片文件夹"),
+                ("labels_dir", "标签目录:", "对应的标签文件夹；可与图片放在不同位置"),
+                ("classes_file", "类别文件:", "标注数据自己的 YAML / YML / TXT"))):
+            grid.addWidget(QLabel(label), row, 0)
+            edit = QLineEdit()
+            edit.setPlaceholderText(placeholder)
+            paths[field] = edit
+            grid.addWidget(edit, row, 1)
+            button = make_btn(external, "浏览…", on_click=lambda _checked=False, k=key, name=field: self._browse_annotation_source(k, name))
+            grid.addWidget(button, row, 2)
+        grid.setColumnStretch(1, 1)
+        auto = QHBoxLayout()
+        auto.addWidget(QLabel("自动识别子集:"))
+        split = QComboBox()
+        for name in ("train", "val", "test"):
+            split.addItem(name, name)
+        auto.addWidget(split)
+        auto.addWidget(make_btn(external, "按根目录自动识别", on_click=lambda: self._discover_annotation_source(key)))
+        check = make_btn(external, "检查配对与类别", on_click=lambda: self._check_annotation_source(key))
+        auto.addWidget(check)
+        self.start_buttons.append(check)
+        auto.addStretch(1)
+        grid.addLayout(auto, 4, 0, 1, 3)
+        status = mk_label(external, "选择具体图片/标签文件夹；无需先完成抽帧、抽取或预测。", "muted", word_wrap=True)
+        grid.addWidget(status, 5, 0, 1, 3)
+        grid.addWidget(mk_label(external,
+            "保存会修改所选标签目录；启动前自动备份原 TXT / XML / JSON，图片不移动。\n"
+            "仅微调此目录，不用于⑥最终划分；修改完成后可在④/⑦选择外部数据集训练。", "warn", word_wrap=True), 6, 0, 1, 3)
+        actions = QHBoxLayout()
+        open_button = make_btn(external, "打开外部标注微调 ▶", "primary", lambda: self.on_external_annotation(key))
+        sync_button = make_btn(external, "读取此目录微调结果", on_click=lambda: self.on_sync_external_annotations(key))
+        actions.addWidget(open_button)
+        actions.addWidget(sync_button)
+        actions.addStretch(1)
+        self.start_buttons.extend((open_button, sync_button))
+        grid.addLayout(actions, 7, 0, 1, 3)
+        layout.addWidget(external)
+        external.hide()
+        self._annotation_vars[key] = {"mode": mode, "paths": paths, "split": split,
+                                      "external_frame": external, "status": status,
+                                      "open": open_button, "sync": sync_button, "check": check}
+        mode.currentIndexChanged.connect(lambda _i, k=key: self._on_annotation_source_changed(k))
+        for edit in paths.values():
+            edit.textChanged.connect(lambda _s, k=key: self._invalidate_annotation_source(k))
+        return group
+
+    def _annotation_is_external(self, key):
+        v = self._annotation_vars.get(key)
+        return bool(v and v["mode"].currentData() == "external")
+
+    def _on_annotation_source_changed(self, key):
+        v = self._annotation_vars[key]
+        external = self._annotation_is_external(key)
+        v["external_frame"].setVisible(external)
+        if v.get("project_frame"):
+            v["project_frame"].setVisible(not external)
+        self._refresh_external_split_guard()
+
+    def _refresh_external_split_guard(self):
+        enabled = not self._annotation_is_external("tab6") and not getattr(self, "_annotation_busy", False)
+        if getattr(self, "btn_split", None):
+            self.btn_split.setEnabled(enabled)
+        if getattr(self, "_final_split_group", None):
+            self._final_split_group.setEnabled(enabled)
+
+    def _invalidate_annotation_source(self, key):
+        self._annotation_vars[key]["status"].setText("路径已变更，请检查配对与类别。直接选择文件夹时，无需填写数据集根目录。")
+
+    def _browse_annotation_source(self, key, field):
+        paths = self._annotation_vars[key]["paths"]
+        initial = paths[field].text().strip() or paths["dataset_root"].text().strip()
+        if field == "classes_file":
+            selected, _ = QFileDialog.getOpenFileName(self, "选择外部类别文件", initial, "类别文件 (*.yaml *.yml *.txt)")
+        else:
+            selected = QFileDialog.getExistingDirectory(self, "选择外部" + {"dataset_root": "数据集根目录", "images_dir": "图片目录", "labels_dir": "标签目录"}[field], initial)
+        if selected:
+            paths[field].setText(selected)
+            if field == "dataset_root":
+                self._discover_annotation_source(key)
+
+    def _discover_annotation_source(self, key):
+        v = self._annotation_vars[key]
+        root = v["paths"]["dataset_root"].text().strip()
+        if not root:
+            msg_error(self, "选择数据集", "请先选择数据集根目录；也可以直接填写图片、标签和类别文件")
+            return
+        try:
+            found = dataset_sources.discover(root)
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "数据集路径无效", str(exc))
+            return
+        split = v["split"].currentData()
+        values = {"dataset_root": found["dataset_root"], "classes_file": found["classes_file"],
+                  "images_dir": os.path.join(found["images_root"], split),
+                  "labels_dir": os.path.join(found["labels_root"], split)}
+        for field, edit in v["paths"].items():
+            edit.setText(values[field])
+
+    def _external_annotation_source(self, key):
+        paths = self._annotation_vars[key]["paths"]
+        return editor_sources.resolve(*(paths[k].text().strip() for k in ("images_dir", "labels_dir", "classes_file")))
+
+    def _check_annotation_source(self, key):
+        if self._light_busy or self.runner.is_running:
+            return
+        self._invalidate_annotation_source(key)
+        try:
+            source = self._external_annotation_source(key)
+            report = editor_sources.inspect(source, self.cb_editor.currentData())
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "外部标注检查未通过", str(exc))
+            return
+        names = source["names"]
+        self._annotation_vars[key]["status"].setText(
+            f"图片 {report['images']} 张 / 已配对 {report['paired']} 张 / 待补标 {len(report['missing'])} 张；"
+            f"矩形 {report['boxes']} 个 / 多边形 {report['polygons']} 个\n"
+            f"类别 {len(names)} 个：{'、'.join(names[:10])}{'…' if len(names) > 10 else ''}；保存位置：{source['labels_dir']}")
+
+    def _confirm_external_annotation(self, source, report, action):
+        return msg_yesno(self, "确认外部标注" + action,
+            f"图片：{source['images_dir']}\n标签保存目录：{source['labels_dir']}\n"
+            f"类别文件：{source['classes_file']}\n类别：{'、'.join(source['names'][:10])}\n"
+            f"图片 {report['images']} 张，已有标签 {report['paired']} 张，待补标 {len(report['missing'])} 张\n\n"
+            "将修改这个标签目录，先备份原 TXT / XML / JSON 到目录内 .annotation_backups。\n"
+            "图片不移动，不修改类别文件，不重新划分。请勿改变类别顺序。继续？")
+
+    def on_external_annotation(self, key):
+        if self._light_busy or self.runner.is_running:
+            return
+        try:
+            source = self._external_annotation_source(key)
+            report = editor_sources.inspect(source, self.cb_editor.currentData())
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "外部标注来源无效", str(exc))
+            return
+        if not self._confirm_external_annotation(source, report, "微调"):
+            return
+        self._launch_labelimg(source["images_dir"], source["labels_dir"], source["classes_file"],
+                              "外部微调 " + key, external_source=source)
+
+    def on_sync_external_annotations(self, key):
+        if self._light_busy or self.runner.is_running:
+            return
+        try:
+            source = self._external_annotation_source(key)
+            report = editor_sources.inspect(source)
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "外部标注来源无效", str(exc))
+            return
+        if not self._confirm_external_annotation(source, report, "结果同步"):
+            return
+        self.save_config_from_widgets()
+        self._light_busy = True
+        self.set_busy(True)
+        self.status_label.setText("正在读取外部微调结果…")
+
+        def work():
+            try:
+                count, snapshot = editor_sources.sync(source)
+                self._call_ui(self.log, f"外部标注同步前备份: {snapshot}")
+                self._call_ui(self.log, f"✔ 已读取 {source['labels_dir']}，更新 {count} 个 TXT；原 JSON/XML 保留")
+                self._call_ui(self._finish_light, 0, "外部标注同步")
+            except Exception as exc:
+                self._call_ui(self.log, str(exc), error=True)
+                self._call_ui(self._finish_light, 2, "外部标注同步")
+
+        threading.Thread(target=work, daemon=True).start()
+
     # ---------- 训练页签工厂 (④/⑦共用) ---------- #
 
     def _make_train_tab(self, key, title, yaml_kind):
         f = QWidget()
         lay = QVBoxLayout(f)
         lay.setContentsMargins(10, 10, 10, 10)
+        source_group = QGroupBox("训练数据来源")
+        source_layout = QVBoxLayout(source_group)
+        data_source = QComboBox()
+        data_source.addItem("当前项目工作流", "project")
+        data_source.addItem("外部已标注数据集", "external")
+        source_layout.addWidget(data_source)
+        external_frame = QWidget()
+        external_grid = QGridLayout(external_frame)
+        external_grid.setContentsMargins(0, 0, 0, 0)
+        source_paths = {}
+        for row, (field, label, placeholder) in enumerate((
+                ("dataset_root", "数据集根目录:", "例如 D:/medical-pills"),
+                ("images_root", "图片目录:", "选择包含 train、val 的图片父目录"),
+                ("labels_root", "标签目录:", "可与图片放在不同位置；选择包含 train、val 的父目录"),
+                ("classes_file", "类别文件:", "数据集自己的 .yaml / .yml / classes.txt"))):
+            external_grid.addWidget(QLabel(label), row, 0)
+            edit = QLineEdit()
+            edit.setPlaceholderText(placeholder)
+            source_paths[field] = edit
+            external_grid.addWidget(edit, row, 1)
+            button = make_btn(external_frame, "浏览…", on_click=lambda _checked=False, k=key, name=field: self._browse_training_source(k, name))
+            external_grid.addWidget(button, row, 2)
+        external_grid.setColumnStretch(1, 1)
+        actions = QHBoxLayout()
+        actions.addWidget(make_btn(external_frame, "按根目录自动识别", on_click=lambda: self._discover_training_source(key)))
+        actions.addWidget(make_btn(external_frame, "检查配对与类别", on_click=lambda: self._check_training_source(key)))
+        actions.addStretch(1)
+        external_grid.addLayout(actions, 4, 0, 1, 3)
+        source_status = mk_label(external_frame,
+            "图片、标签目录均需包含 train / val（可选 test）。按同名文件配对；类别文件须与标签编号对应。\n"
+            "仅读取 YAML 的 names；不执行下载，也不自动重新划分数据。", "muted", word_wrap=True)
+        external_grid.addWidget(source_status, 5, 0, 1, 3)
+        source_layout.addWidget(external_frame)
+        external_frame.hide()
+        lay.addWidget(source_group)
         lf = QGroupBox("训练参数")
         gl = QVBoxLayout(lf)
+
+        task_row = QHBoxLayout()
+        task_row.addWidget(QLabel("训练任务:"))
+        var_task = QComboBox()
+        var_task.addItem("目标检测 · 矩形框", "detect")
+        var_task.addItem("实例分割 SEG · 多边形轮廓", "segment")
+        task_row.addWidget(var_task, 1)
+        gl.addLayout(task_row)
+        task_hint = mk_label(lf, "", "info", word_wrap=True)
+        gl.addWidget(task_hint)
 
         row0 = QHBoxLayout()
         lb = QLabel("模型(可多选):")
@@ -1484,8 +2020,7 @@ class App(QMainWindow):
         var_custom = QLineEdit()
         var_custom.setMinimumWidth(260)
         row_custom.addWidget(var_custom)
-        btn_bm = make_btn(lf, "浏览…",
-                          lambda: self._browse_custom_models(var_custom))
+        btn_bm = make_btn(lf, "浏览…", on_click=lambda: self._browse_custom_models(var_custom))
         row_custom.addWidget(btn_bm)
         row_custom.addWidget(QLabel("(逗号分隔，可填本地路径,如 D:/xx/best.pt)"))
         row_custom.addStretch(1)
@@ -1580,7 +2115,7 @@ class App(QMainWindow):
         adv_frame.hide()
 
         yrow = QHBoxLayout()
-        yrow.addWidget(QLabel("数据集配置:"))
+        yrow.addWidget(QLabel("训练数据:"))
         var_yaml = QLabel("")
         var_yaml.setProperty("kind", "info")
         var_yaml.setWordWrap(True)
@@ -1604,6 +2139,10 @@ class App(QMainWindow):
         lay.addStretch(1)
 
         self._train_vars[key] = {
+            "data_source": data_source, "source_paths": source_paths,
+            "external_frame": external_frame, "source_status": source_status,
+            "task": var_task, "task_hint": task_hint,
+            "task_models": {}, "last_task": None,
             "model_cbs": model_cbs, "custom": var_custom,
             "epochs": v_epochs, "imgsz": v_imgsz,
             "batch": v_batch, "patience": v_patience, "copy_paste": v_cp,
@@ -1611,7 +2150,98 @@ class App(QMainWindow):
             "adv_show": var_adv_show, "adv": adv_vars, "adv_cos": adv_cos,
             "adv_frame": adv_frame}
         self.train_tabs_meta[key] = yaml_kind
+        data_source.currentIndexChanged.connect(lambda _i, k=key: self._on_training_source_changed(k))
+        for edit in source_paths.values():
+            edit.textChanged.connect(lambda _s, k=key: self._invalidate_training_source(k))
+        var_task.currentIndexChanged.connect(lambda _i, k=key: self._on_training_task_changed(k))
         self.nb.addTab(self._wrap_scroll(f), title)
+
+    def _on_training_source_changed(self, key):
+        v = self._train_vars[key]
+        v["external_frame"].setVisible(v["data_source"].currentData() == "external")
+        self.refresh_yaml_labels()
+
+    def _invalidate_training_source(self, key):
+        self._train_vars[key]["source_status"].setText(
+            "图片、标签目录均需包含 train / val（可选 test），按同名文件配对。\n"
+            "路径或任务已变更，请重新检查配对与类别。YAML 仅用于读取 names，不执行下载。")
+        self.refresh_yaml_labels()
+
+    def _browse_training_source(self, key, field):
+        paths = self._train_vars[key]["source_paths"]
+        initial = paths[field].text().strip() or paths["dataset_root"].text().strip()
+        if field == "classes_file":
+            selected, _ = QFileDialog.getOpenFileName(self, "选择数据集类别文件", initial,
+                                                      "类别文件 (*.yaml *.yml *.txt)")
+        else:
+            selected = QFileDialog.getExistingDirectory(self, "选择" + {"dataset_root": "数据集根目录", "images_root": "图片父目录", "labels_root": "标签父目录"}[field], initial)
+        if selected:
+            paths[field].setText(selected)
+            if field == "dataset_root":
+                self._discover_training_source(key)
+
+    def _discover_training_source(self, key):
+        paths = self._train_vars[key]["source_paths"]
+        root = paths["dataset_root"].text().strip()
+        if not root:
+            msg_error(self, "选择数据集", "请先选择数据集根目录")
+            return
+        try:
+            source = dataset_sources.discover(root)
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "数据集路径无效", str(exc))
+            return
+        for field, edit in paths.items():
+            edit.setText(source[field])
+
+    def _external_training_source(self, key):
+        paths = {k: edit.text().strip() for k, edit in self._train_vars[key]["source_paths"].items()}
+        if not all(paths.values()):
+            raise annotation_io.AnnotationError("请完整选择数据集根目录、图片目录、标签目录和类别文件；可先按根目录自动识别。")
+        return dataset_sources.resolve_external(**paths)
+
+    def _check_training_source(self, key):
+        self._invalidate_training_source(key)
+        try:
+            source = self._external_training_source(key)
+            _, report = annotation_io.inspect_dataset(source["dataset_root"], source["names"],
+                self._train_vars[key]["task"].currentData(), images_root=source["images_root"], labels_root=source["labels_root"])
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "数据集检查未通过", str(exc))
+            return
+        names = source["names"]
+        preview = "、".join(names[:10]) + ("…" if len(names) > 10 else "")
+        counts = " / ".join(f"{split} {count} 张" for split, count in report["counts"].items())
+        self._train_vars[key]["source_status"].setText(
+            f"配对：{counts}；缺标签跳过 {len(report['missing'])} 张\n"
+            f"类别 {len(names)} 个：{preview}；多边形转外接框 {report['polygon_to_box']} 个。原数据保留。")
+
+    def _on_training_task_changed(self, key):
+        v = self._train_vars[key]
+        task = v["task"].currentData()
+        previous = v.get("last_task")
+        if previous:
+            v["task_models"][previous] = self._collect_models(v)
+        presets = PRESET_SEG_MODELS if task == "segment" else PRESET_MODELS
+        saved = v["task_models"].get(task)
+        if saved is None:
+            old_presets = PRESET_MODELS if task == "segment" else PRESET_SEG_MODELS
+            old = v["task_models"].get(previous, [])
+            saved = [presets[i] for i, model in enumerate(old_presets) if model in old]
+            saved = saved or [presets[0]]
+        controls = [ck for _, ck in v["model_cbs"]]
+        v["model_cbs"] = list(zip(presets, controls))
+        for model, ck in v["model_cbs"]:
+            ck.setText(model.replace(".pt", ""))
+            ck.setChecked(model in saved)
+        v["custom"].setText(",".join(model for model in saved if model not in presets))
+        v["last_task"] = task
+        v["task_hint"].setText(
+            "SEG：使用真实多边形和 -seg 模型；检测框不能自动变成真实轮廓。"
+            if task == "segment" else
+            "检测：支持矩形标注，也可从多边形生成外接框。训练副本另存，原标注保留。")
+        self._invalidate_training_source(key)
+        self.refresh_yaml_labels()
 
     def _toggle_adv(self, key, show):
         """高级选项区 展开/收起"""
@@ -1670,8 +2300,16 @@ class App(QMainWindow):
 
     def refresh_yaml_labels(self):
         for key in self.train_tabs_meta:
-            self._train_vars[key]["yaml"].setText(
-                self._yaml_path_for(self.train_tabs_meta[key]))
+            v = self._train_vars[key]
+            sub = "dataset" if self.train_tabs_meta[key] == "dataset" else "final_dataset"
+            path = os.path.join(self.p_root(), sub) if self.p_root() else "请选择项目根目录"
+            task = "SEG 轮廓" if v["task"].currentData() == "segment" else "检测框"
+            if v["data_source"].currentData() == "external":
+                path = v["source_paths"]["dataset_root"].text().strip() or "请选择外部数据集"
+                output = os.path.join(self.p_root(), "training_data") if self.p_root() else "请在顶部选择项目根目录作为输出位置"
+                v["yaml"].setText(path + f"\n{task}训练副本输出：{output}；原图片与标签不改动")
+            else:
+                v["yaml"].setText(path + f"\n开训时生成{task}专用副本，原标注保留")
 
     def _on_root_changed(self):
         """项目根目录变更：刷新派生路径显示与数量预览"""
@@ -1715,19 +2353,36 @@ class App(QMainWindow):
             f"预计 train {tr} / val {va} / test {total - tr - va}")
 
     def on_train(self, key):
+        if self._light_busy or self.runner.is_running:
+            return
         root = self.require_root()
         if root is None:
             return
         if not self.validate_python_exe():
             return
+        v = self._train_vars[key]
+        task = v["task"].currentData()
+        external = v["data_source"].currentData() == "external"
+        source_args = []
+        inspect_paths = {}
         kind = self.train_tabs_meta[key]
         sub = "dataset" if kind == "dataset" else "final_dataset"
         ds_root = os.path.join(root, sub)
-        yaml_path = self._yaml_path_for(kind)
         classes_txt = os.path.join(ds_root, "classes.txt")
-
-        names = core.read_classes(classes_txt) if os.path.isfile(classes_txt) else []
-        if not names:
+        if external:
+            try:
+                source = self._external_training_source(key)
+            except annotation_io.AnnotationError as exc:
+                msg_error(self, "外部数据集无效", str(exc))
+                return
+            ds_root, names = source["dataset_root"], source["names"]
+            classes_txt = source["classes_file"]
+            inspect_paths = {k: source[k] for k in ("images_root", "labels_root")}
+            for field in ("images_root", "labels_root", "classes_file"):
+                source_args += ["--" + field, source[field]]
+        else:
+            names = core.read_classes(classes_txt) if os.path.isfile(classes_txt) else []
+        if not external and not names:
             # final_dataset 由 dataset 划分而来、类别一致；
             # 旧版划分产物没有 classes.txt 时回退到 dataset 的类别文件
             fallback = os.path.join(root, "dataset", "classes.txt")
@@ -1740,8 +2395,8 @@ class App(QMainWindow):
             msg_error(self, "错误", f"找不到有效的 classes.txt:\n{classes_txt}"
                                     f"\n\n{step_hint}")
             return
-        img_train = os.path.join(ds_root, "images", "train")
-        img_val = os.path.join(ds_root, "images", "val")
+        img_train = os.path.join(inspect_paths.get("images_root", os.path.join(ds_root, "images")), "train")
+        img_val = os.path.join(inspect_paths.get("images_root", os.path.join(ds_root, "images")), "val")
         if not os.path.isdir(img_train) or not core.list_images(img_train):
             msg_error(self, "错误", f"训练图片目录为空:\n{img_train}")
             return
@@ -1749,17 +2404,40 @@ class App(QMainWindow):
             msg_error(self, "错误", f"验证图片目录为空:\n{img_val}")
             return
 
-        # 每次开训前自动重建 yaml（单一事实源是 classes.txt）
         try:
-            yaml_path = core.build_yaml(ds_root, names, yaml_path)
-        except core.JobError as e:
-            msg_error(self, "错误", str(e))
+            _, report = annotation_io.inspect_dataset(ds_root, names, task, **inspect_paths)
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "标注与训练任务不匹配", str(exc))
             return
-
-        v = self._train_vars[key]
+        if external or report["missing"] or report["polygon_to_box"]:
+            source_summary = (f"外部数据集: {ds_root}\n图片: {source['images_root']}\n"
+                              f"标签: {source['labels_root']}\n类别文件: {classes_txt}\n"
+                              f"类别 {len(names)} 个: {'、'.join(names[:10])}{'…' if len(names) > 10 else ''}\n"
+                              f"输出项目: {root}\n\n") if external else ""
+            if not msg_yesno(
+                    self, "确认训练数据",
+                    source_summary +
+                    f"训练任务: {'实例分割 SEG' if task == 'segment' else '目标检测'}\n"
+                    f"配对图片: {report['counts']}\n"
+                    f"缺标注跳过: {len(report['missing'])} 张（背景图请提供空标签）\n"
+                    f"多边形另存外接框: {report['polygon_to_box']} 个\n\n"
+                    "原图片与标注不改动。继续训练？"):
+                return
         models = self._collect_models(v)
         if not models:
             msg_error(self, "错误", "请至少勾选一个模型，或在自定义栏填写模型名")
+            return
+        try:
+            for model in models:
+                task_jobs.local_model_path(model)
+                filename = os.path.basename(model).lower()
+                if filename in PRESET_MODELS + PRESET_SEG_MODELS:
+                    expected = "segment" if "-seg" in filename else "detect"
+                    if expected != task:
+                        raise core.JobError("模型与训练任务不匹配，请使用对应的检测 / -seg 模型")
+        except core.JobError as exc:
+            annotation_dialogs.show_environment_help(
+                self, "training", str(exc), self.ed_python.text().strip())
             return
         adv, adv_err = self._collect_adv(v)
         if adv_err:
@@ -1768,19 +2446,22 @@ class App(QMainWindow):
             return
         self.save_config_from_widgets()
         # 多模型对比批次记录
-        self._train_batch = [{"model": m, "save_dir": "", "elapsed": 0.0,
+        self._train_batch = [{"model": m, "task": task, "save_dir": "", "elapsed": 0.0,
                               "ok": False} for m in models]
         self._batch_running = True
         self.status_label.setText(f"训练中 {models[0]} (1/{len(models)})")
         self.set_busy(True, key)
         self.log(f"▶ 加入训练队列 {len(models)} 个模型: {', '.join(models)}")
-        self.log(f"  数据集: {yaml_path}")
+        self.log(f"  源数据集: {ds_root} · 任务 {task} · 使用独立训练副本")
+        if external:
+            self.log(f"  图片: {source['images_root']} · 标签: {source['labels_root']}")
+            self.log(f"  类别文件: {classes_txt} · 输出项目: {root}")
         adv_args = self._adv_cmd_args(adv)
         for i, model in enumerate(models, 1):
             cmd = [self.cfg["python_exe"],
-                   os.path.join(APP_DIR, "tool_core.py"),
+                   os.path.join(APP_DIR, "task_jobs.py"),
                    "--job", "train",
-                   "--data", yaml_path, "--model", model,
+                   "--task", task, "--dataset_root", ds_root, "--model", model,
                    "--project_root", root,
                    "--epochs", str(v["epochs"].value()),
                    "--imgsz", str(v["imgsz"].value()),
@@ -1789,7 +2470,7 @@ class App(QMainWindow):
                    "--copy_paste", str(v["copy_paste"].value()),
                    "--workers", str(v["workers"].value()),
                    "--cache_ram", "1" if v["cache"].isChecked() else "0"]
-            cmd += adv_args
+            cmd += source_args + adv_args
             self.runner.start(cmd, desc=f"训练 {model} ({i}/{len(models)})",
                               on_done=self._on_train_job_done)
 
@@ -1823,6 +2504,8 @@ class App(QMainWindow):
             ok = bool(item.get("ok")) and bool(item.get("save_dir"))
             row = {
                 "model": m,
+                "task": item.get("task", "detect"),
+                "metric_kind": "mask" if item.get("task") == "segment" else "box",
                 "ok": ok,
                 "status": "ok" if ok else "fail",
                 "map50": None,
@@ -1832,8 +2515,9 @@ class App(QMainWindow):
             }
             if ok:
                 r = core.read_results_summary(item["save_dir"]) or {}
-                row["map50"] = r.get("metrics/mAP50(B)")
-                row["map95"] = r.get("metrics/mAP50-95(B)")
+                suffix = "M" if item.get("task") == "segment" else "B"
+                row["map50"] = r.get(f"metrics/mAP50({suffix})")
+                row["map95"] = r.get(f"metrics/mAP50-95({suffix})")
             rows.append(row)
         return rows
 
@@ -1846,15 +2530,16 @@ class App(QMainWindow):
         out_dir = os.path.join(root, "result")
         try:
             os.makedirs(out_dir, exist_ok=True)
-            path = os.path.join(out_dir, "compare_summary.csv")
+            segment = rows and rows[0].get("task") == "segment"
+            path = os.path.join(out_dir, "compare_summary_segment.csv" if segment else "compare_summary.csv")
             import csv
             with open(path, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.writer(f)
-                w.writerow(["model", "status", "map50", "map50_95",
+                w.writerow(["model", "task", "metric_kind", "status", "map50", "map50_95",
                             "elapsed_sec", "save_dir"])
                 for r in rows:
                     w.writerow([
-                        r.get("model"), r.get("status"),
+                        r.get("model"), r.get("task"), r.get("metric_kind"), r.get("status"),
                         r.get("map50"), r.get("map95"),
                         r.get("elapsed"), r.get("save_dir") or "",
                     ])
@@ -1877,7 +2562,9 @@ class App(QMainWindow):
         rows = self._collect_batch_metrics()
         self.log("=" * 64)
         self.log("多模型训练对比汇总:")
-        self.log(f"{'模型':<16}{'best mAP50':>12}{'mAP50-95':>12}{'用时':>10}")
+        metric_kind = "轮廓 mask" if rows and rows[0].get("task") == "segment" else "检测框 box"
+        self.log(f"指标: {metric_kind}，来自各 run 的 results.csv 末轮")
+        self.log(f"{'模型':<16}{'mAP50':>12}{'mAP50-95':>12}{'用时':>10}")
         any_ok = False
         for r in rows:
             m = r["model"]
@@ -1976,8 +2663,9 @@ class App(QMainWindow):
         self.qf_group.hide()
         lay.addWidget(self.qf_group)
 
-        tip = ("说明：对 <项目根>/images_all 里剩余的图片预测，框坐标 txt 自动复制到 "
-               "<项目根>/rest_labels/。\n之后进入步骤⑥用 labelImg 微调这些标签。"
+        tip = ("说明：按权重类型自动预测检测框或 SEG 轮廓，txt 自动回填到 "
+               "<项目根>/rest_labels/。每次预测使用新输出目录。\n"
+               "之后进入步骤⑥用所选软件微调；多边形请用 Labelme。"
                "注意：没检出目标的图片不会有 txt，最终划分时将被跳过。")
         lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
         lay.addStretch(1)
@@ -2004,7 +2692,14 @@ class App(QMainWindow):
         root = self.require_root()
         if root is None:
             return
-        d = os.path.join(root, "predict_out", "predict1")
+        d = getattr(self, "_last_predict_dir", "")
+        try:
+            in_project = bool(d) and os.path.commonpath(
+                [os.path.abspath(d), os.path.abspath(root)]) == os.path.abspath(root)
+        except ValueError:
+            in_project = False
+        if not in_project:
+            d = os.path.join(root, "predict_out", "predict1")
         if not os.path.isdir(d):
             msg_info(self, "提示", f"还没有预测输出:\n{d}")
             return
@@ -2018,6 +2713,8 @@ class App(QMainWindow):
             ed.setText(os.path.normpath(p))
 
     def on_predict(self):
+        if self._light_busy or self.runner.is_running:
+            return
         root = self.require_root()
         if root is None:
             return
@@ -2032,6 +2729,15 @@ class App(QMainWindow):
         if not core.list_images(source):
             msg_error(self, "错误", f"没有待预测图片:\n{source}")
             return
+        rest = os.path.join(root, "rest_labels")
+        if os.path.isdir(rest) and any(
+                f.lower().endswith((".txt", ".json", ".xml")) and f != "classes.txt"
+                for f in os.listdir(rest)):
+            if not msg_yesno(
+                    self, "确认重新预测",
+                    "已有预测或微调标注。新预测将替换本批图片的标签，旧 TXT/JSON/XML 自动归档。\n"
+                    "没检出的图片不会沿用旧标签。继续预测？"):
+                return
         predict_project = os.path.join(root, "predict_out")
         conf = float(self.sp_conf.value())
         self.save_config_from_widgets()
@@ -2039,17 +2745,23 @@ class App(QMainWindow):
         self.set_busy(True, "predict")
         self.log(f"▶ 开始预测: {source} (conf={conf})")
         self.runner.start(
-            [self.cfg["python_exe"], os.path.join(APP_DIR, "tool_core.py"),
+            [self.cfg["python_exe"], os.path.join(APP_DIR, "task_jobs.py"),
              "--job", "predict", "--weights", weights, "--source", source,
              "--conf", str(conf),
-             "--project", predict_project, "--name", "predict1"],
+             "--project", predict_project],
             on_done=lambda: self._after_predict(root))
 
     def _after_predict(self, root):
-        src_labels = os.path.join(root, "predict_out", "predict1", "labels")
+        self._last_predict_dir = self._last_save_dir
+        src_labels = os.path.join(self._last_predict_dir, "labels")
         dst = os.path.join(root, "rest_labels")
-        n = core.post_predict_copy(src_labels, dst)
-        self.log(f"✔ 已复制 {n} 个预测txt → {dst}")
+        names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
+        report = annotation_io.import_predictions(os.path.join(root, "images_all"), src_labels, dst, names)
+        self.log(f"✔ 已回填 {report['copied']} 个预测 TXT → {dst}")
+        if report["polygons"]:
+            self.log("SEG 预测包含多边形，请在③选择 Labelme 后进入⑥微调")
+        if report["archived"]:
+            self.log(f"旧标注已归档，可恢复: {report['archive']}")
         self._report_label_quality(root)
         # 步骤条按 rest_labels 推断⑤完成，收尾复制后必须再刷新一次
         self.refresh_workflow_steps()
@@ -2119,7 +2831,8 @@ class App(QMainWindow):
         f = QWidget()
         lay = QVBoxLayout(f)
         lay.setContentsMargins(10, 10, 10, 10)
-        lf = QGroupBox("第1步: 用 labelImg 微调预测标签")
+        lay.addWidget(self._make_annotation_source_panel("tab6", "微调数据来源"))
+        lf = QGroupBox("第1步: 用所选标注软件微调（③可选择 labelImg / Labelme）")
         gl = QHBoxLayout(lf)
         self.btn_lbl_rest = make_btn(lf, "打开 rest 标注 ▶", "primary",
                                      self.on_labelimg_rest)
@@ -2128,9 +2841,11 @@ class App(QMainWindow):
         gl.addWidget(mk_label(
             lf, "（加载 images_all 图片 + rest_labels 标签）", "muted"))
         gl.addStretch(1)
+        self._annotation_vars["tab6"]["project_frame"] = lf
         lay.addWidget(lf)
 
         lf2 = QGroupBox("第2步: 最终划分（复制模式，原件不动）")
+        self._final_split_group = lf2
         g2 = QVBoxLayout(lf2)
 
         row = QHBoxLayout()
@@ -2198,6 +2913,9 @@ class App(QMainWindow):
         self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[5])
 
     def on_labelimg_rest(self):
+        if self._annotation_is_external("tab6"):
+            self.on_external_annotation("tab6")
+            return
         root = self.require_root()
         if root is None:
             return
@@ -2215,12 +2933,24 @@ class App(QMainWindow):
         self._launch_labelimg(img_dir, lbl_dir, classes_txt, "rest微调")
 
     def on_final_split(self):
+        if self._light_busy or self.runner.is_running:
+            return
+        if self._annotation_is_external("tab6"):
+            msg_error(self, "外部标注不参与最终划分",
+                      "当前只微调外部目录。请在④/⑦选择外部数据集训练；若要划分项目 images_all + rest_labels，请切回当前项目工作流。")
+            return
         root = self.require_root()
         if root is None:
             return
         imgs = os.path.join(root, "images_all")
         lbls = os.path.join(root, "rest_labels")
         out = os.path.join(root, "final_dataset")
+        try:
+            names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
+            annotation_io.sync_yolo_labels(imgs, lbls, names)
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "标注无法读取", str(exc))
+            return
         rt, rv = float(self.sp_rtrain.value()), float(self.sp_rval.value())
         if rt <= 0 or rv <= 0 or rt + rv > 1.0 + 1e-9:
             msg_error(
@@ -2282,6 +3012,7 @@ class App(QMainWindow):
             return
         self.save_config_from_widgets()
         self.status_label.setText("正在最终划分…")
+        self._light_busy = True
         self.set_busy(True)
         self.log(f"▶ 最终划分: {imgs} + {lbls} → {out} ({rt:g}/{rv:g}/余)"
                  + ("，无检出图当背景纳入" if empty_bg else ""))
@@ -2408,6 +3139,33 @@ class App(QMainWindow):
     # ---------- 关闭保护 ---------- #
 
     def closeEvent(self, event):
+        if self.classic_page.is_running:
+            if msg_okcancel(self, "传统机器学习任务运行中", "停止当前任务并退出？\n已保存的 VOC 和完整结果保留，未保存的框会丢弃。"):
+                self.classic_page.stop()
+                def finish_classic_close():
+                    if self.classic_page.is_running:
+                        QTimer.singleShot(100, finish_classic_close)
+                    else:
+                        self.close()
+                QTimer.singleShot(100, finish_classic_close)
+            event.ignore()
+            return
+        if self.live_page.is_running:
+            if msg_okcancel(self, "检测运行中", "停止模型加载/检测并退出？\n已保存的事件会保留。"):
+                self.live_page.stop()
+                # 等待有界停止完成再退出，避免留下摄像头/推理进程。
+                def finish_close():
+                    if self.live_page.is_running:
+                        QTimer.singleShot(100, finish_close)
+                    else:
+                        self.close()
+                QTimer.singleShot(100, finish_close)
+            event.ignore()
+            return
+        if self._light_busy:
+            msg_info(self, "请先完成当前操作", "外部标注请先保存并关闭；转换/划分请等待结束，再退出工具。")
+            event.ignore()
+            return
         if self.runner.is_running:
             if not msg_okcancel(
                     self, "任务运行中", "后台任务还在运行，确定退出？\n"

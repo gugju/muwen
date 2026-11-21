@@ -7,7 +7,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QTableWidget, QTableWidgetItem,
+                               QHeaderView, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 try:
@@ -99,7 +99,7 @@ class MetricBarChart(QWidget):
 
         for i, (row, val) in enumerate(valid):
             y = pad_top + i * row_h + row_h // 2
-            name = str(row.get("model", f"#{i+1}"))[:16]
+            name = str(row.get("model", f"#{i+1}")).replace("\\", "/").rsplit("/", 1)[-1][:16]
             p.setPen(fg)
             p.drawText(8, y - 10, pad_left - 16, 20,
                        Qt.AlignLeft | Qt.AlignVCenter, name)
@@ -137,6 +137,7 @@ class CompareWindow(QDialog):
         self.app = app
         self.rows = rows
         self.pal = pal or {}
+        metric_kind = "轮廓" if rows and rows[0].get("task") == "segment" else "检测框"
         self.setWindowTitle("多模型训练对比")
         self.resize(720, 520)
         self.setMinimumSize(560, 400)
@@ -169,15 +170,15 @@ class CompareWindow(QDialog):
         cards.addWidget(card("参与模型", n_total))
         cards.addWidget(card("成功训练", n_ok,
                              None, "accent" if n_ok == n_total else "warn"))
-        cards.addWidget(card("最佳 mAP50",
+        cards.addWidget(card(metric_kind + " mAP50",
                              f"{max(m50s):.3f}" if m50s else "-", None, "accent"))
-        cards.addWidget(card("最佳 mAP50-95",
+        cards.addWidget(card(metric_kind + " mAP50-95",
                              f"{max(m95s):.3f}" if m95s else "-"))
         cards.addWidget(card("总用时", f"{total_t:.0f}s"))
         root.addLayout(cards)
 
-        self.c50 = MetricBarChart(title="mAP50", height=110)
-        self.c95 = MetricBarChart(title="mAP50-95", height=110)
+        self.c50 = MetricBarChart(title=f"mAP50 · {metric_kind}", height=110)
+        self.c95 = MetricBarChart(title=f"mAP50-95 · {metric_kind}", height=110)
         self.ct = MetricBarChart(title="用时 (秒，越短越好)", height=110)
         for c in (self.c50, self.c95, self.ct):
             root.addWidget(c)
@@ -194,12 +195,14 @@ class CompareWindow(QDialog):
         tv.addWidget(QLabel("明细"))
         self.tree = QTableWidget(0, 6)
         self.tree.setHorizontalHeaderLabels(
-            ["模型", "状态", "mAP50", "mAP50-95", "用时s", "结果目录"])
+            ["模型", "状态", f"{metric_kind} mAP50", f"{metric_kind} mAP50-95", "用时s", "结果目录"])
         self.tree.horizontalHeader().setStretchLastSection(True)
         self.tree.setEditTriggers(QTableWidget.NoEditTriggers)
         widths = [100, 70, 70, 80, 60, 280]
         for i, wd in enumerate(widths):
             self.tree.setColumnWidth(i, wd)
+        for i in range(5):
+            self.tree.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeToContents)
         self.tree.verticalHeader().setVisible(False)
         self.tree.setSelectionBehavior(QTableWidget.SelectRows)
         self._fill_table()
@@ -218,7 +221,7 @@ class CompareWindow(QDialog):
         self.tree.setRowCount(len(self.rows))
         for ri, r in enumerate(self.rows):
             vals = [
-                str(r.get("model", "")),
+                str(r.get("model", "")).replace("\\", "/").rsplit("/", 1)[-1],
                 str(r.get("status", "")),
                 fmt(r.get("map50")),
                 fmt(r.get("map95")),
@@ -226,7 +229,9 @@ class CompareWindow(QDialog):
                 r.get("save_dir") or "-",
             ]
             for ci, v in enumerate(vals):
-                self.tree.setItem(ri, ci, QTableWidgetItem(v))
+                item = QTableWidgetItem(v)
+                item.setToolTip(str(r.get("model", "")) if ci == 0 else v)
+                self.tree.setItem(ri, ci, item)
 
     def _open_result(self):
         if hasattr(self.app, "open_result_dir"):

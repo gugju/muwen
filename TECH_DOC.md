@@ -2,10 +2,20 @@
 
 | | |
 |---|---|
-| **版本** | 3.3（2026-09-18）—— 双主题+步骤指示+可观测性+标注质量+DPI |
+| **版本** | 3.4 Qt，2026-11-18 增强外部标注、检测/SEG任务及环境体检 |
 | **作者** | muwen（由 Claude Code 协助开发） |
 | **用途** | 一站式 YOLO 检测数据集制作 + 训练 GUI 工具 |
-| **技术栈** | Python 3.11 / tkinter / ultralytics 8.4.49 / OpenCV 4.11 |
+| **技术栈** | Python 3.11 / PySide6 Qt / ultralytics / OpenCV / Pillow |
+
+> 以下旧架构章节保留作历史参考，其中 tkinter/root.after/旧路径描述不适用于当前 Qt。
+> 当前 GUI 为 `App(QMainWindow)`，`JobRunner` 由 QTimer 轮询，工作线程经 `_call_ui` 入队回到主线程。
+> 新增 `annotation_io.py`（转换/校验/训练副本）、`annotation_tools.py`（外部软件启动）、
+> `annotation_dialogs.py`（Qt 转换/环境指引）、`task_jobs.py`（检测/SEG作业）。
+> `environment_check.py` / `environment_probe.py` / `environment_dialog.py` 承载有界发现、隔离依赖/GPU检查和 Qt 环境选择。
+> `tool_core.py` 保持不变：抽帧仍走原 CLI，配对/最终划分复用原函数；GUI 训练/预测改走新任务入口。
+> 当前操作、数据契约、备份和验证方法见 [标注与训练任务指南](docs/annotation-workflow.md)。
+> ③环境发现与体检的安全边界、用法和实机验证见 [环境体检指南](docs/environment-check.md)。
+> 2026-11-19 完善「模型应用」：`live_page.py` 使用 QProcess，在所选 Python 运行 `live_worker.py`；`live_events.py` 负责帧计数、出现规则与本地原子留档。Windows 停止控制不能使用阻塞 stdin 线程；Qt/torch 测试也需分进程，详见 [实时检测指南](docs/live-detection.md)。
 
 ---
 
