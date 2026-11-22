@@ -6,9 +6,11 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-3.4-brightgreen)
+![Version](https://img.shields.io/badge/Version-4.0-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
+
+**4.0（2026-11-22）**：整合 Qt 七步训练、模型应用与传统机器学习三个工作区，保留原工作流及数据。版本变化见 [更新日志](CHANGELOG.md)。
 
 当前 Qt 版支持在③选择 **labelImg / Labelme**，并在④/⑦选择 **目标检测 / 实例分割 SEG**。
 标注可在 YOLO 检测 TXT、YOLO SEG TXT、VOC XML、Labelme JSON 之间转换；矩形不能自动补成真实分割轮廓。

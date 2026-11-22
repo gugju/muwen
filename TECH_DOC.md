@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **版本** | 3.4 Qt，2026-11-18 增强外部标注、检测/SEG任务及环境体检 |
+| **版本** | 4.0 Qt，2026-11-22；七步训练、模型应用与传统机器学习三个工作区 |
 | **作者** | muwen（由 Claude Code 协助开发） |
 | **用途** | 一站式 YOLO 检测数据集制作 + 训练 GUI 工具 |
 | **技术栈** | Python 3.11 / PySide6 Qt / ultralytics / OpenCV / Pillow |
@@ -16,6 +16,7 @@
 > 当前操作、数据契约、备份和验证方法见 [标注与训练任务指南](docs/annotation-workflow.md)。
 > ③环境发现与体检的安全边界、用法和实机验证见 [环境体检指南](docs/environment-check.md)。
 > 2026-11-19 完善「模型应用」：`live_page.py` 使用 QProcess，在所选 Python 运行 `live_worker.py`；`live_events.py` 负责帧计数、出现规则与本地原子留档。Windows 停止控制不能使用阻塞 stdin 线程；Qt/torch 测试也需分进程，详见 [实时检测指南](docs/live-detection.md)。
+> 4.0 同时包含图片自动标注与 OpenCV 人工画框，以及 `classic_ml.py` / `classic_worker.py` / `classic_page.py` 的 HOG＋HSV / SVM 分类和定位。分类按类别文件夹，定位按 VOC XML；CPU 子进程与 YOLO 隔离，详见 [传统机器学习指南](docs/classic-ml.md)。
 
 ---
 
@@ -307,3 +308,4 @@ P:\
 
 - 仓库位置即工具目录；`.gitignore` 排除 `__pycache__/`、`*.pt`（大文件不入库，见 §2 部署说明）、`config.json`（含个人路径）
 - tag 历史：`v1.0`（基础版）→ `v1.1`（环境自动探测）→ `v2.0`（多模型对比/去重/背景图）→ `v3.0`（训练高级参数）→ `v3.1`（高级参数悬停介绍）→ `v3.2`（深/浅双主题 + UI 布局打磨）→ `v3.3`（双主题+步骤指示+可观测性+标注质量+DPI）
+- 当前发布：`v4.0`（Qt 三工作区、外部标注与检测/SEG、模型应用、OpenCV 传统机器学习）；保留旧版 tkinter 留档和原版本标签，软著定稿材料不随代码版本更新。

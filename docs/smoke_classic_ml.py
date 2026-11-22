@@ -40,6 +40,7 @@ def main():
         app = QApplication([])
         win = yolo_tool.App()
         assert win.workspace_stack.count() == 3
+        assert win.badge_label.text() == yolo_tool.APP_VERSION, "GUI version badge is stale"
         win.ed_python.setText(sys.executable)
         win._switch_workspace(2)
         win.show()

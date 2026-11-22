@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v3.4 (2026-11-06) — 界面层从 tkinter 迁移到 PySide6/Qt
+版本: v4.0 (2026-11-22) — Qt 工作流、模型应用与 OpenCV 传统机器学习
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -48,7 +48,7 @@ import tool_core as core
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v3.4"
+APP_VERSION = "v4.0"
 
 STEP_TITLES = [
     "① 视频抽帧",
