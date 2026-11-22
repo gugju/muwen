@@ -1,0 +1,198 @@
+# YOLO Dataset Toolkit 4.0 — Technical Documentation (English)
+
+Application version: **4.0**; document date: 2026-11-22; code baseline: `v4.0` / `259fa87`.
+
+For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
+
+## 1. Product Scope
+
+| Workspace | Functions | Boundaries |
+|---|---|---|
+| Training workflow | Extraction, sampling, annotation, YOLO detect/SEG training, pre-labeling, refinement, splitting, second training | Preserves seven-step semantics; external datasets can train directly |
+| Model applications | Trusted local `.pt`, USB/video inference, class events, image auto-labeling, in-memory box editing | No identity tracking or network streams |
+| Traditional ML | Class-folder classification; VOC XML localization/classification; HOG + HSV + SVM | Separate classifier/localizer; not a universal recognizer |
+
+Qt widgets update on the GUI thread; heavy computation runs in the selected Python subprocess. Task launchers enforce mutual exclusion. Multi-model training queues run sequentially, not concurrently with inference or annotation.
+
+## 2. Environment and Deployment
+
+Windows 10/11; Python 3.11 recommended. CPU execution is available for YOLO and traditional ML; larger YOLO training benefits from a compatible NVIDIA GPU/PyTorch installation. A recommended baseline does not imply acceptance of all Python/dependency combinations.
+
+[requirements.txt](requirements.txt) lower bounds: ultralytics≥8.4.0, opencv-python≥4.8.0, numpy≥1.24, PySide6≥6.6, Pillow≥9.0, PyYAML≥6.0. These are ranges, not a locked environment.
+
+Prepare and run manually from the repository root:
+
+```powershell
+conda create -n yolo python=3.11 -y
+conda activate yolo
+python -m pip install -r requirements.txt
+pwsh -NoProfile -File launch_tool.ps1 -CheckOnly
+python yolo_tool.py
+```
+
+GUI Python needs PySide6/Pillow; YOLO compute Python must actually import torch/ultralytics; SVM needs OpenCV/NumPy/Pillow. GUI and compute interpreters may differ. Separate labelImg/Labelme environments are recommended.
+
+Double-click `启动工具.bat` to invoke `launch_tool.ps1` for checking and launching. Step ③/model applications configure compute environments. Environment discovery is bounded; paths are saved only after applying the selection. Deep custom locations may need manual addition.
+
+GUI jobs do not automatically install/download dependencies or weights. Prepare trusted local `.pt` files; GPU AMP checks also require complete `yolo26n.pt` in the working directory. Once resources are present, processing requires no network. The old standalone `tool_core.py` CLI retains its original behavior and is not covered by this GUI offline-policy claim.
+
+## 3. Module Architecture
+
+```mermaid
+flowchart TD
+    A["yolo_tool.py: App / Qt GUI thread"] --> B["JobRunner: Popen / queue / QTimer"]
+    B --> C["tool_core.py: data primitives"]
+    B --> D["task_jobs.py: detect / SEG"]
+    A --> E["live_page.py: QProcess"]
+    E --> F["live_worker.py: models / video / images"]
+    F --> G["live_events.py / image_annotations.py"]
+    A --> H["classic_page.py: QProcess"]
+    H --> I["classic_worker.py / classic_ml.py: SVM"]
+    E --> J["opencv_annotations.py: in-memory boxes"]
+    H --> K["opencv_annotations.py: VOC saving"]
+```
+
+| Module | Responsibility |
+|---|---|
+| `yolo_tool.py` | Main window, three workspaces, configuration, task exclusion, JobRunner |
+| `tool_core.py` / `task_jobs.py` | Original extraction/sampling/pairing/splitting; new detect/SEG entry points and offline guards |
+| `annotation_io.py` | Annotation validation, conversion, common geometry, training copies |
+| `dataset_sources.py` / `editor_sources.py` | External training resolution; editor snapshots, preparation, synchronization |
+| `annotation_tools.py` / `annotation_dialogs.py` | Editor adapters, conversion UI, installation guidance |
+| `environment_check.py` / `environment_probe.py` / `environment_dialog.py` | Bounded discovery, isolated dependency/GPU checks, Qt reports |
+| `live_page.py` / `live_worker.py` / `live_events.py` | Active inference UI/process, appearance rules, event storage |
+| `image_annotations.py` / `opencv_annotations.py` | Image auto-labeling; HighGUI manual boxes |
+| `classic_page.py` / `classic_worker.py` / `classic_ml.py` | SVM workspace, protocol, algorithms |
+| `qt_theme.py` / `qt_charts.py` | Five themes, icons, detect/SEG training comparisons |
+
+`realtime_panel.py`, `realtime_job.py`, and `realtime_core.py` are early implementations not connected to the current GUI. Their rules/storage do not describe active live inference. `yolo_tool_tk.py` and old `ui_*` modules are archives.
+
+## 4. Seven-Step Workflow and Sources
+
+1. ① Extract frames into `images_all/` at the selected rate, with optional similar-frame filtering.
+2. ② Randomly **move** 20% into `dataset/` by default; split that manual subset 70/30 into train/val and create the class table.
+3. ③ labelImg edits boxes; Labelme edits boxes/polygons. Read results after saving/closing.
+4. ④ Select detect/SEG and a trusted local model; validate labels, create a training copy, train.
+5. ⑤ Predict remaining images with `best.pt` in a new directory; synchronize labels into `rest_labels/`. Re-prediction confirms and backs up replaced labels.
+6. ⑥ Refine remaining labels, then **copy** into `final_dataset/` using default 70/20/10 splitting. The initial manual 20% is not automatically merged.
+7. ⑦ Train again on the final dataset.
+
+Existing YOLO defaults: epochs=300, imgsz=224, batch=32, patience=50, workers=2. They are not universally optimal. Larger imgsz may help small targets; lower batch for insufficient VRAM. Blank advanced fields do not force framework-default overrides.
+
+External training uses image/label **parent directories** containing train/val (optional test); editing uses a **specific subset or flat directory**. No automatic splitting of flat external data or arbitrary YAML split-path-list resolution. Step ⑥ external mode disables project final splitting. See [External training](docs/external-dataset.md) / [External refinement](docs/external-annotation.md).
+
+## 5. Annotation and Geometry Contracts
+
+| Context | Format |
+|---|---|
+| YOLO detection | `class cx cy width height`, coordinates normalized to 0–1 |
+| YOLO SEG | `class x1 y1 ... xn yn`, real normalized polygon vertices |
+| Pascal VOC | Same-stem XML, class names and pixel boxes; SVM localization and conversion |
+| Labelme | JSON rectangle/polygon |
+| SVM image classification | Folder names are labels; no per-image TXT/XML |
+
+The class-list TXT file (for example, `classes.txt`) has one class name per line; this is distinct from per-image YOLO annotation TXT. YAML contributes only `names`; `download` is not executed and path/train/val do not redirect directories. IDs are contiguous from 0, names nonempty/unique. External sources do not fall back to project classes.
+
+Pair by stem, process current-level JPG/JPEG/PNG without recursion; relevant entry points reject same stems with different extensions. Coordinates follow original pixel orientation without implicit EXIF autorotation. Coexisting TXT/XML/JSON generally selects the newest modification; conversion allows an explicit source format.
+
+Boxes cannot generate real masks. Polygon bounding boxes are produced only in separate outputs/training copies. Circles, lines, bitmap masks, holes/multi-contour instances are not silently approximated. VOC export does not guarantee extra difficult/truncated metadata. YOLO may skip missing labels after warning; SVM localization **rejects missing XML**. Zero-object predictions are not human-confirmed background. See [Annotation/training contracts](docs/annotation-workflow.md).
+
+## 6. Model Applications and Events
+
+Actual `task` determines detect/segment, not filenames. Classification/pose/OBB are unsupported. Live SEG counts/displays boxes, not masks or mask areas. Inputs are USB/local video, not RTSP/network streams.
+
+Counts are **current-frame boxes**, not cumulative counts or identity IDs. Selected classes trigger on first appearance, not continuous presence. Observed absence for at least 1 second re-arms a class, subject to its cooldown. Long gaps between positive detections due to slow inference are not disappearance. Video reads sequentially without skipping using source time; USB uses runtime. Stopped counts represent the last frame.
+
+Events stage in `.pending-*`; complete snapshot/JSON precedes directory commit and JSONL append. `event.json` is the primary record; the UI keeps the latest 200 rows. No whole-video recording, upload, or external notification.
+
+Image auto-labeling exports original IDs in YOLO detect/SEG labels, image copies, and previews; filtering does not renumber. Empty TXT counts as saved but needs review; failed images are not successful pairs. `processed = saved + failed`, empty is a subset of saved, and stopping may leave processed below total. Transfer to ③/⑥ only fills paths, without automatic editing/splitting. See [Live inference](docs/live-detection.md) / [Image labeling](docs/image-annotations.md).
+
+## 7. Traditional Machine Learning
+
+Classification/localization train separately; prediction tasks must match models.
+
+- Features: 64×64 images/crops; **1764-dimensional** HOG + 8×4×4=**128-dimensional** HSV; L2-normalize separately, concatenate, normalize again: **1892 dimensions**, `hog64-hsv128-l2-v1`.
+- SVM: OpenCV `C_SVC`, linear kernel, C=2; CPU, up to 10000 feature samples, no automatic hyperparameter search.
+- Classification: 2–50 classes, ≥3 distinct images/class; seed=42, about 20% per-class validation, ≥2 training/1 validation images. Always chooses a learned class; no reliable unknown-object rejection.
+- Localization: ≥4 images, 1–50 classes, each in ≥3 images, same-stem VOC XML for every image. Split by **original image** with ≥2 training/1 validation images per class; crops come only from training images. One-vs-rest per class, other objects and low-overlap background regions as negatives, ≥3 background crops.
+- Search: 0.75/1/1.25 templates from median relative training-box sizes; longest side ≤960, separate-axis mapping back. Default cap 3000 candidates (allowed 200–20000); overflow increases stride and can miss small objects.
+- Postprocessing: default signed SVM margin threshold 0, **not probability**; same-class IoU>0.35 NMS, ≤100 boxes in total.
+- Metrics: classification accuracy/confusion matrix (true rows/predicted columns); full-image localization matches at IoU≥0.5 for P/R, **not mAP**.
+
+Format `opencv-classic-v1`; `model.json` is written only on complete training and indexes task/classes/parameters, **not labels**. SVM XML models are not VOC labels. In-memory FileStorage handles Unicode paths without pickle/joblib; load trusted models only.
+
+Exact duplicate images are rejected, but same-scene/consecutive frames can still leak. Fixed features are sensitive to clutter, occlusion, and scale changes. No real-time/general-accuracy guarantee; accept real performance using independently captured scenes. See [SVM guide](docs/classic-ml.md).
+
+## 8. Subprocess Protocols and Lifecycle
+
+| Path | Protocol | Lifecycle |
+|---|---|---|
+| JobRunner / task_jobs | CLI arguments, UTF-8 logs; `SAVE_DIR:` / `JOB_ERROR:`; reader-thread queue + ~100ms QTimer | EOF is not exit; wait for actual exit code. Stop clears queue, terminates, waits 3 seconds before kill, cleans owned Windows process tree |
+| live_worker / HighGUI | First stdin JSON line; stdout `YOLO_LIVE:` JSON with type; subsequent stdin `stop` | Prefer graceful stop, kill owned process after 5 seconds if needed; live/image loading 90 seconds or no processing messages for 60 seconds requests stop |
+| classic_worker | First stdin JSON; stdout `CV_ML:` JSON; action inspect/train/predict; subsequent stop | Heartbeat every 2 seconds; 90 seconds inactive requests stop, kill after 5 seconds if needed; distinguish ended/error/stopped |
+
+Windows uses `PeekNamedPipe` for readable-only stdin consumption, avoiding blocking/native-library loading conflicts. Raw first-line reads prevent text-buffer prefetch of control commands. GUI validates size/JSON/images and preserves newest throttled previews. Arbitrary stdout text does not prove success. Worker/page source defines exact fields, not a separately stable public API.
+
+## 9. Output and Configuration
+
+```text
+project-root/
+  images_all/                 Extracted/remaining images
+  dataset/                   Initial manual subset/classes
+  rest_labels/               Remaining labels, .prediction_backups/
+  final_dataset/             Final copied split of remaining images
+  training_data/             Training copies per task/model
+  predict_out/               New directory per prediction
+  annotation_exports/        Separate conversion output
+  result/                    YOLO runs, weights/best.pt, results.csv
+```
+
+Independent output locations:
+
+```text
+events/time-ID/              session.json, events.jsonl, eventID/{snapshot.jpg,event.json}
+images/auto-label-time-ID/   images/, labels/, previews/, classes.txt, report.json
+svm/svm-classify-time-ID/    classifier.xml, report.json, model.json
+svm/svm-detect-time-ID/      detector-N.xml, report.json, model.json
+results/svm-predict-time-ID/ previews/, report.json, predictions.csv (classification) or Annotations/ (localization)
+```
+
+GUI-side `config.json` remembers paths/themes/tasks and is Git-ignored. **Schema `version: 2` is not application 4.0**; display uses `APP_VERSION`. Legacy model values migrate to models lists; corrupt configuration is backed up to `.bak` where possible. Config backup does not recover deleted datasets/models/runtime output.
+
+## 10. Safety, Recovery, and Licensing
+
+Training copies/conversion/model applications generally read and write separately. Step ② moves images; confirmed external editing modifies selected labels. “All operations preserve originals” would be false.
+
+External editing snapshots TXT/XML/JSON with a manifest under `.annotation_backups/external-time-ID/originals/`. Failure prevents editor launch; source images do not move. Preparation can generate derived classes.txt/JSON/TXT while preserving the selected class file and backing up replacements. Close the editor and preserve current edits before inspecting/copying backups back. Same-name files are overwritten; post-backup additions are not automatically removed.
+
+Two OpenCV entry points: the model-application **in-memory experiment never saves**; traditional-workspace **VOC mode** uses S/Ctrl+S for the current image, `.xml.bak-*` before overwrite, no overwrite on backup failure, and confirmation for empty-background XML. Closing/stopping discards unsaved edits.
+
+Failures/stops can leave reports/staging; missing completion markers do not mean success, and automatic empty labels are not verified background. Historical copies/events/backups are not purged automatically; manage disk capacity.
+
+Untrusted `.pt` deserialization may execute content; use trusted weights. Reports expose paths/hardware; snapshots contain source imagery. Review privacy before sharing. The repository [MIT license](LICENSE) does not replace Ultralytics/editor/dependency licenses; review commercial terms separately. Frozen copyright materials and archives are unchanged by this documentation.
+
+## 11. Verification and Gaps
+
+4.0 release evidence: **139** ordinary tests, **31** separate Qt tests, original seven-step/five-theme/three-size smoke, real Qt→SVM classification/localization, reload, VOC save/backup passed. Screenshots were inspected for `v4.0`; isolated configs preserved customer settings. Future tests can change counts.
+
+From repository root in an appropriate environment:
+
+```powershell
+python -m unittest discover -s tests -q
+python tests/qt_live_page_checks.py -q
+python tests/qt_classic_page_checks.py -q
+python docs/smoke_classic_ml.py
+pwsh -NoProfile -File launch_tool.ps1 -CheckOnly
+```
+
+Run Qt/torch checks in separate processes to avoid machine-specific DLL ordering. `docs/run_legacy_qt_smoke.py` requires **parent-directory** session asset `smoke_qt.py`; it is not a standalone fresh-clone test. Machine/dataset smoke tests may also require specified editors, weights, or data. See [CHANGELOG](CHANGELOG.md) and feature guides.
+
+Synthetic samples/random SEG models test pipelines/formats, not real-object accuracy. Actual USB, human editor drag/save, and real-data classification/localization still require on-site acceptance. No network inference, identity tracking, automatic hyperparameter search, or universal unknown-class recognition; not all hardware/version combinations are tested.
+
+## 12. Versioning and Maintenance
+
+`v4.0` retains original release code `259fa87`. This bilingual documentation is appended to `main` afterward, without moving the tag or creating a separate GitHub Release page. Keep application version/README badge/technical docs/CHANGELOG synchronized; clarify ambiguous increments first.
+
+Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
+
+Entry points: [GUI](yolo_tool.py), [YOLO jobs](task_jobs.py), [Annotations](annotation_io.py), [Live worker](live_worker.py), [SVM](classic_ml.py), [Version tests](tests/test_release_version.py).

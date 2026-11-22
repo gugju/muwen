@@ -12,6 +12,8 @@
 
 **4.0（2026-11-22）**：整合 Qt 七步训练、模型应用与传统机器学习三个工作区，保留原工作流及数据。版本变化见 [更新日志](CHANGELOG.md)。
 
+4.0 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+
 当前 Qt 版支持在③选择 **labelImg / Labelme**，并在④/⑦选择 **目标检测 / 实例分割 SEG**。
 标注可在 YOLO 检测 TXT、YOLO SEG TXT、VOC XML、Labelme JSON 之间转换；矩形不能自动补成真实分割轮廓。
 详细操作及限制见 [标注与训练任务指南](docs/annotation-workflow.md)。
@@ -124,14 +126,16 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.md         # 技术交接文档（架构、协议、踩坑记录）
+├── TECH_DOC.zh-CN.md   # 4.0 中文技术文档
+├── TECH_DOC.en.md      # 4.0 English technical documentation
+├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）
 ```
 
 ## 技术架构
 
-双进程模型：GUI（Qt 主线程）负责交互；抽帧/训练/预测在**子进程**中运行，stdout 流式回传日志。标注转换及结果同步通过工作线程执行、队列回到 Qt 主线程。详见 [TECH_DOC.md](TECH_DOC.md)。
+GUI（Qt 主线程）负责交互；抽帧/训练走 JobRunner 子进程，模型应用与传统机器学习走 QProcess 子进程。转换/同步通过工作线程、队列回到 Qt 主线程。详见 [中文技术文档](TECH_DOC.zh-CN.md) / [English technical documentation](TECH_DOC.en.md)。
 
 ## 目录产物约定
 

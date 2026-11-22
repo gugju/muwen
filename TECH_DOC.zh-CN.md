@@ -1,0 +1,198 @@
+# YOLO 数据集工具箱 4.0 — 技术文档（中文）
+
+软件版本：**4.0**；文档日期：2026-11-22；代码基线：`v4.0` / `259fa87`。
+
+面向部署、维护与二次开发。本文以当前 Qt 实现为准，不将旧 tkinter 描述视为现行架构。[English](TECH_DOC.en.md) · [使用说明](README.md) · [更新日志](CHANGELOG.md)。
+
+## 1. 产品范围
+
+| 工作区 | 功能 | 边界 |
+|---|---|---|
+| 训练工作流 | 抽帧、抽样、人工标注、YOLO 检测/SEG训练、预标注、微调、划分、二次训练 | 保留七步语义；可直接训练外部数据集 |
+| 模型应用 | 本地可信 `.pt`、USB/视频检测、类别事件留档、图片自动标注、内存画框 | 不跟踪身份，不接网络流 |
+| 传统机器学习 | 类别文件夹分类，VOC XML 定位＋分类；HOG＋HSV＋SVM | 分类器/定位器分别训练，不是通用识别器 |
+
+Qt 主线程更新控件，重型计算在所选 Python 子进程运行。任务入口互斥；多模型训练队列串行，不同时训练、推理和人工标注。
+
+## 2. 环境与部署
+
+Windows 10/11；推荐 Python 3.11。CPU 可运行 YOLO 与传统机器学习，较大的 YOLO 训练建议匹配硬件的 NVIDIA GPU/PyTorch。推荐基线不代表其他 Python/依赖组合已全部验收。
+
+[requirements.txt](requirements.txt) 的下界为 ultralytics≥8.4.0、opencv-python≥4.8.0、numpy≥1.24、PySide6≥6.6、Pillow≥9.0、PyYAML≥6.0；这是范围而非锁定环境。
+
+在仓库根目录手工准备并运行：
+
+```powershell
+conda create -n yolo python=3.11 -y
+conda activate yolo
+python -m pip install -r requirements.txt
+pwsh -NoProfile -File launch_tool.ps1 -CheckOnly
+python yolo_tool.py
+```
+
+GUI 需 PySide6/Pillow；YOLO 计算解释器需实际加载 torch/ultralytics；SVM 需 OpenCV/NumPy/Pillow。GUI 与计算 Python 可分开；labelImg/Labelme 建议各用独立环境。
+
+双击 `启动工具.bat` 调用 `launch_tool.ps1` 检查并启动 GUI。③/模型应用可设置计算环境；体检有界扫描，点击“应用所选路径”才保存，任意深层目录可能需手工补充。
+
+GUI 作业不自动安装/下载依赖或权重。提前准备可信本地 `.pt`，GPU AMP 检查还需工作目录内完整 `yolo26n.pt`。本地资源齐备后处理无需联网；旧 `tool_core.py` 独立 CLI 保留原行为，不适用上述 GUI 离线承诺。
+
+## 3. 模块架构
+
+```mermaid
+flowchart TD
+    A["yolo_tool.py：App / Qt 主线程"] --> B["JobRunner：Popen / 队列 / QTimer"]
+    B --> C["tool_core.py：基础数据业务"]
+    B --> D["task_jobs.py：检测 / SEG"]
+    A --> E["live_page.py：QProcess"]
+    E --> F["live_worker.py：模型 / 视频 / 图片"]
+    F --> G["live_events.py / image_annotations.py"]
+    A --> H["classic_page.py：QProcess"]
+    H --> I["classic_worker.py / classic_ml.py：SVM"]
+    E --> J["opencv_annotations.py：内存画框"]
+    H --> K["opencv_annotations.py：VOC 保存"]
+```
+
+| 模块 | 职责 |
+|---|---|
+| `yolo_tool.py` | 主窗口、三工作区、配置、任务互斥、JobRunner |
+| `tool_core.py` / `task_jobs.py` | 原抽帧/抽样/配对/划分；新检测/SEG入口及离线保护 |
+| `annotation_io.py` | 标签校验、格式转换、统一几何、训练副本 |
+| `dataset_sources.py` / `editor_sources.py` | 外部训练解析；外部编辑快照、准备与同步 |
+| `annotation_tools.py` / `annotation_dialogs.py` | 编辑器适配、转换窗口与安装指引 |
+| `environment_check.py` / `environment_probe.py` / `environment_dialog.py` | 有界发现、隔离依赖/GPU检查、Qt报告 |
+| `live_page.py` / `live_worker.py` / `live_events.py` | 当前推理入口、进程、出现规则与事件存储 |
+| `image_annotations.py` / `opencv_annotations.py` | 图片自动标注；HighGUI人工框编辑 |
+| `classic_page.py` / `classic_worker.py` / `classic_ml.py` | SVM工作区、协议、算法 |
+| `qt_theme.py` / `qt_charts.py` | 五主题、图标、检测/SEG训练指标对比 |
+
+`realtime_panel.py`、`realtime_job.py`、`realtime_core.py` 是未接入当前 GUI 的早期实现，其规则/存储结构不代表现行实时检测。`yolo_tool_tk.py` 和旧 `ui_*` 是历史留档。
+
+## 4. 七步流程与数据来源
+
+1. ①按帧率抽帧到 `images_all/`，可过滤相似帧。
+2. ②默认随机**移动** 20% 到 `dataset/`，该手工集内部 70/30 分 train/val，并创建类别表。
+3. ③labelImg 标矩形，Labelme 标矩形/多边形；保存关闭后读取。
+4. ④选择检测/SEG及可信本地模型，校验标签、创建训练副本、训练。
+5. ⑤用 `best.pt` 预测剩余图片，新建预测目录，标签同步到 `rest_labels/`；重预测确认并备份被替换标签。
+6. ⑥微调剩余标签，默认 70/20/10 **复制**到 `final_dataset/`；不自动并入最初的手工 20%。
+7. ⑦对最终数据集二次训练。
+
+现有 YOLO 默认 epochs=300、imgsz=224、batch=32、patience=50、workers=2，并非所有目标的最优设置。小目标可增大 imgsz，显存不足降低 batch；高级参数留空不强制覆盖框架默认。
+
+外部训练选择分别包含 `train/val`（可选 test）的图片/标签**父目录**；外部微调选择**具体子集或平铺目录**。不自动划分外部平铺数据，不解析 YAML 任意分割路径列表。⑥外部模式禁用项目最终划分。见 [外部训练](docs/external-dataset.md) / [外部微调](docs/external-annotation.md)。
+
+## 5. 标签与几何契约
+
+| 场景 | 格式 |
+|---|---|
+| YOLO 检测 | `class cx cy width height`，坐标归一化到 0–1 |
+| YOLO SEG | `class x1 y1 ... xn yn`，真实多边形顶点、归一化坐标 |
+| Pascal VOC | 同名 XML，对象类别与像素框；SVM定位标签及转换 |
+| Labelme | JSON rectangle/polygon |
+| SVM整图分类 | 类别文件夹名是标签，无每图TXT/XML |
+
+类别表TXT（如 `classes.txt`）每行一个类别名，与每图YOLO标注TXT不同；YAML只读 `names`，不执行 `download` 或使用 path/train/val 重定向目录。编号从0连续、名称非空唯一。外部来源不回退到项目类别。
+
+按 stem 配对，当前层 JPG/JPEG/PNG，不递归；相关入口拒绝同 stem 不同扩展名。坐标遵循原像素方向，不隐式应用 EXIF 自动旋转。TXT/XML/JSON共存通常取修改时间最新文件；转换可明确指定源格式。
+
+矩形不能补成真实 mask；多边形只在另存结果/训练副本中转外接框。圆、线、位图mask、孔洞/多轮廓实例不静默近似；VOC导出不保证保留 difficult/truncated 等附加元数据。YOLO缺标签经提示可跳过，SVM定位**缺XML报错**。自动预测零目标不是人工确认背景。见 [标注与训练契约](docs/annotation-workflow.md)。
+
+## 6. 模型应用与事件
+
+实际 `task` 决定 detect/segment，不按文件名猜测；分类/姿态/OBB不支持。实时SEG按框计数/显示，不渲染或测量mask面积。仅USB和本地视频，无RTSP/网络流。
+
+数量为**当前帧框数**，不是累计数量或身份ID。所选类别首次出现触发，持续存在不重复；实际观测缺席至少1秒后重新布防，并满足每类冷却间隔。慢推理的长正检出间隔不等于消失。视频按源时间顺序读、不跳帧；USB按运行时间。停止后的数量只代表最后一帧。
+
+事件先写 `.pending-*`；截图/JSON完整后提交事件目录，再追加JSONL。`event.json`是主记录，界面仅保留最近200行。不录整段视频、不上传、不通知外部。
+
+图片自动标注导出原类别编号的YOLO检测/SEG标签、图片副本和预览，筛选不重排编号。空TXT也算saved但需复核，失败图不入成功配对；`processed = saved + failed`，empty是saved子集，停止后processed可小于total。转③/⑥仅填写路径，不自动编辑/划分。见 [实时检测](docs/live-detection.md) / [图片标注](docs/image-annotations.md)。
+
+## 7. 传统机器学习
+
+分类和定位分别训练，预测任务必须匹配模型。
+
+- 特征：64×64图/裁剪；HOG **1764维**＋HSV 8×4×4=**128维**，各自L2后拼接再L2，共**1892维**；`hog64-hsv128-l2-v1`。
+- SVM：OpenCV `C_SVC`，线性核，C=2；CPU，最多10000个特征样本，无自动超参搜索。
+- 分类：2–50类，每类至少3张不同图；seed=42，按类约20%验证，至少2训练/1验证。总选一个已学类别，没有可靠“未知物体”拒识。
+- 定位：至少4张图、1–50类，每类至少在3张图出现；每图同名VOC XML。按**原图**划分且每类至少2训练/1验证，裁剪只来自训练图。每类one-vs-rest，其他目标及框外低重叠背景为负样本，至少3个背景裁剪。
+- 搜索：训练框相对尺寸中位数的0.75/1/1.25模板；最长边最多960；映射回原图分别处理宽高。默认最多3000候选（允许200–20000），超限加大步长，可能漏小目标。
+- 后处理：默认有符号SVM间隔阈值0，**不是概率**；同类IoU>0.35做NMS，总计最多100框。
+- 指标：分类准确率、混淆矩阵（行真实/列预测）；定位完整验证图IoU≥0.5匹配计算P/R，**不是mAP**。
+
+模型格式 `opencv-classic-v1`；完整训练才写 `model.json`，它是任务/类别/参数索引，**不是标签**。SVM模型XML不是VOC标签。FileStorage内存序列化兼容中文路径，不用pickle/joblib；只加载可信模型。
+
+精确重复图会拒绝，同场景/连续帧仍可能泄漏。固定特征对复杂背景、遮挡、尺度变化敏感，不保证实时或通用精度；正式效果需另拍独立场景验收。见 [SVM操作指南](docs/classic-ml.md)。
+
+## 8. 子进程协议与生命周期
+
+| 路径 | 协议 | 生命周期 |
+|---|---|---|
+| JobRunner / task_jobs | CLI参数，UTF-8日志；`SAVE_DIR:` / `JOB_ERROR:`；读线程队列＋约100ms QTimer | EOF不等于退出，等真实退出码；停止清队列，terminate后等3秒再kill，Windows清理所持进程树 |
+| live_worker / HighGUI | 首行stdin JSON；stdout `YOLO_LIVE:` JSON，type区分消息；后续stdin `stop` | 优先正常停止，5秒后可kill所持进程；实时/图片加载90秒、处理无消息60秒请求停止 |
+| classic_worker | 首行stdin JSON；stdout `CV_ML:` JSON；action为inspect/train/predict；后续stop | 每2秒heartbeat；90秒无活动请求停止，5秒后可kill；区分结束/错误/停止 |
+
+Windows用 `PeekNamedPipe` 在可读时读取，避免阻塞stdin与原生库加载冲突。首行原始读取避免文本预取控制命令。GUI检查消息大小/JSON/图像；节流保留最新预览，不能将任意stdout字符串当成功。具体字段以worker/page源码为准，不是另行稳定的公共API。
+
+## 9. 输出与配置
+
+```text
+项目根/
+  images_all/                 抽帧及剩余图片
+  dataset/                   最初手工集和类别表
+  rest_labels/               剩余标签、.prediction_backups/
+  final_dataset/             剩余图片最终复制划分
+  training_data/             每任务/模型的训练副本
+  predict_out/               每次新预测目录
+  annotation_exports/        另存转换结果
+  result/                    YOLO runs、weights/best.pt、results.csv
+```
+
+独立输出：
+
+```text
+事件/时间-ID/                 session.json、events.jsonl、事件ID/{snapshot.jpg,event.json}
+图片/auto-label-时间-ID/      images/、labels/、previews/、classes.txt、report.json
+SVM/svm-classify-时间-ID/     classifier.xml、report.json、model.json
+SVM/svm-detect-时间-ID/       detector-N.xml、report.json、model.json
+结果/svm-predict-时间-ID/     previews/、report.json、predictions.csv（分类）或Annotations/（定位）
+```
+
+GUI目录 `config.json` 记忆本机路径/主题/任务，被Git忽略。**配置schema `version: 2` 不是软件4.0**，显示用 `APP_VERSION`；旧model单值迁移models列表，损坏配置尝试 `.bak` 备份。配置备份不能恢复误删数据集/模型/运行产物。
+
+## 10. 安全、恢复与许可
+
+训练副本、转换、模型应用通常只读另存；②明确移动图片，确认后的外部编辑明确修改标签目录，不能称“所有操作不改原件”。
+
+外部编辑前 `.annotation_backups/external-时间-ID/originals/` 保存TXT/XML/JSON快照与manifest，失败不启动编辑器；源图不移动。编辑准备可能生成衍生classes.txt/JSON/TXT，所选类别文件保留，替换前备份。恢复前关闭编辑器、保留当前修改，再核对并复制备份；同名文件被替换，备份后新增文件不自动删除。
+
+OpenCV两入口：模型应用的**内存试验不保存**；传统工作区**VOC模式**可S/Ctrl+S保存当前图，覆盖前 `.xml.bak-*`，备份失败不覆盖，空XML需确认背景。关闭/停止丢弃未保存更改。
+
+失败/停止可留报告或暂存文件；无完成标志不可当成功，自动空标签不当真背景。历史副本、事件和备份不自动清理，需管理容量。
+
+不可信 `.pt` 反序列化可能执行内容；只用可信权重。报告含路径/硬件，截图含原画面，分享前核查隐私。[MIT许可](LICENSE)不替代Ultralytics/编辑器等依赖许可，商用单独核查。软著定稿资料和历史留档不随本文更新。
+
+## 11. 验证与缺口
+
+4.0发布记录：**139**项普通单测、**31**项独立Qt单测通过，原七步五主题/三档窗口、真实Qt→SVM分类/定位、重载、VOC保存备份通过；截图已目检 `v4.0`，隔离配置保证客户配置不变。后续新增测试可改变数量。
+
+仓库根目录、相应依赖环境运行：
+
+```powershell
+python -m unittest discover -s tests -q
+python tests/qt_live_page_checks.py -q
+python tests/qt_classic_page_checks.py -q
+python docs/smoke_classic_ml.py
+pwsh -NoProfile -File launch_tool.ps1 -CheckOnly
+```
+
+Qt/torch检查分进程，避免本机DLL顺序冲突。`docs/run_legacy_qt_smoke.py`依赖仓库**父目录**会话资产 `smoke_qt.py`，非新clone自带独立测试；实机环境/数据冒烟也可能依赖指定编辑器、权重或数据。记录见 [CHANGELOG](CHANGELOG.md) 和各功能指南。
+
+合成样本/随机SEG模型只验证管线格式，非真实目标精度。真实USB、编辑器人工拖框保存、真实数据分类定位仍需现场验收。无网络推理、目标跟踪、自动超参或通用未知类识别，不声称所有硬件/版本组合均验证。
+
+## 12. 版本与维护
+
+`v4.0`保留原发布代码 `259fa87`；本文是随后追加 `main` 的双语文档，不移动标签，不创建额外GitHub Release页面。程序版本、README徽标、技术文档、CHANGELOG同步，递增边界不清楚先确认。
+
+验证后先本地提交，远程需明确授权；保留无关用户改动、原标签、冻结资料。修改任务入口同时复核互斥/停止/失败输出、类别编号、坐标及备份。
+
+维护入口：[主窗口](yolo_tool.py)、[YOLO作业](task_jobs.py)、[标签](annotation_io.py)、[实时进程](live_worker.py)、[SVM](classic_ml.py)、[版本测试](tests/test_release_version.py)。
