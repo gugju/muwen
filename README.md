@@ -14,6 +14,8 @@
 
 4.0 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
+技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
+
 当前 Qt 版支持在③选择 **labelImg / Labelme**，并在④/⑦选择 **目标检测 / 实例分割 SEG**。
 标注可在 YOLO 检测 TXT、YOLO SEG TXT、VOC XML、Labelme JSON 之间转换；矩形不能自动补成真实分割轮廓。
 详细操作及限制见 [标注与训练任务指南](docs/annotation-workflow.md)。
