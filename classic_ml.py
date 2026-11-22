@@ -11,10 +11,14 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from annotation_io import Shape, annotation_text, images_in, read_annotation
+from classic_preprocessing import DEFAULTS, Preprocessor, feature_size, validate_preprocessing
 
 FORMAT = "opencv-classic-v1"
 FEATURE = "hog64-hsv128-l2-v1"
 FEATURE_SIZE = 1892
+FORMAT_V2 = "opencv-classic-v2"
+FEATURE_V2 = "hog-hsv128-preprocess-l2-v2"
+MAX_SVM_BYTES = 64 * 1024 * 1024
 
 
 class Stopped(Exception):
@@ -143,20 +147,20 @@ def decode_image(path):
     return image
 
 
-class Features:
-    def __init__(self):
+class Features(Preprocessor):
+    def __init__(self, config=None):
         import cv2
-        self.hog = cv2.HOGDescriptor((64, 64), (16, 16), (8, 8), (8, 8), 9)
+        super().__init__(config)
+        self.hog = cv2.HOGDescriptor((self.config["width"], self.config["height"]), (16, 16), (8, 8), (8, 8), 9)
 
     def extract(self, frame):
         import cv2
         import numpy as np
-        if frame is None or not frame.size:
-            raise ValueError("目标裁剪为空")
-        pic = cv2.resize(frame, (64, 64), interpolation=cv2.INTER_AREA)
-        hog = self.hog.compute(cv2.cvtColor(pic, cv2.COLOR_BGR2GRAY)).ravel()
-        hist = cv2.calcHist([cv2.cvtColor(pic, cv2.COLOR_BGR2HSV)], [0, 1, 2], None,
+        pic, gray, mask = self.process(frame)
+        hog = self.hog.compute(gray).ravel()
+        hist = (cv2.calcHist([cv2.cvtColor(pic, cv2.COLOR_BGR2HSV)], [0, 1, 2], mask,
                             [8, 4, 4], [0, 180, 0, 256, 0, 256]).ravel()
+                if self.config["use_color"] else np.zeros(128, dtype=np.float32))
         hog /= max(float(np.linalg.norm(hog)), 1e-12)
         hist /= max(float(np.linalg.norm(hist)), 1e-12)
         feature = np.concatenate((hog, hist)).astype(np.float32)
@@ -182,19 +186,22 @@ def save_svm(svm, path):
     import cv2
     storage = cv2.FileStorage("", cv2.FILE_STORAGE_WRITE | cv2.FILE_STORAGE_MEMORY | cv2.FILE_STORAGE_FORMAT_XML)
     svm.write(storage, "svm")
-    Path(path).write_text(storage.releaseAndGetString(), encoding="utf-8")
+    content = storage.releaseAndGetString().encode("utf-8")
+    if len(content) > MAX_SVM_BYTES:
+        raise ValueError("SVM 模型超过 64 MB，无法安全重载；请减小特征尺寸或训练样本量")
+    Path(path).write_bytes(content)
 
 
-def load_svm(path):
+def load_svm(path, expected_size=FEATURE_SIZE):
     import cv2
     path = Path(path)
-    if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
+    if not path.is_file() or path.stat().st_size > MAX_SVM_BYTES:
         raise ValueError(f"SVM 文件缺失或超过 64 MB：{path.name}")
     storage = cv2.FileStorage(path.read_text(encoding="utf-8"), cv2.FILE_STORAGE_READ | cv2.FILE_STORAGE_MEMORY)
     svm = cv2.ml.SVM_create()
     svm.read(storage.getNode("svm"))
     storage.release()
-    if not svm.isTrained() or svm.getVarCount() != FEATURE_SIZE or svm.getKernelType() != cv2.ml.SVM_LINEAR or svm.getType() != cv2.ml.SVM_C_SVC:
+    if not svm.isTrained() or svm.getVarCount() != expected_size or svm.getKernelType() != cv2.ml.SVM_LINEAR or svm.getType() != cv2.ml.SVM_C_SVC:
         raise ValueError("SVM 特征/核类型不兼容，请选择本工具训练的模型")
     return svm
 
@@ -296,6 +303,7 @@ def detect(frame, models, signs, templates, extractor, stop, margin=0., max_wind
     pic = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale)))) if scale < 1 else frame
     boxes, stride_factor = sliding_windows(pic.shape[1], pic.shape[0], templates, max_windows)
     detections = []
+    filtered_boxes = {}
     for offset in range(0, len(boxes), 128):
         check_stop(stop)
         batch = boxes[offset:offset + 128]
@@ -306,6 +314,12 @@ def detect(frame, models, signs, templates, extractor, stop, margin=0., max_wind
                 raise ValueError("SVM 返回非有限分数")
             for index in np.flatnonzero(raw > margin):
                 b = batch[index]
+                key = tuple(b)
+                if extractor.config["filter_enabled"]:
+                    if key not in filtered_boxes:
+                        filtered_boxes[key] = extractor.accepts(crop(pic, b), (width / pic.shape[1], height / pic.shape[0]))
+                    if not filtered_boxes[key]:
+                        continue
                 # rounded resize 在宽高上的比例略有不同，分别映射，不能只除以 scale。
                 original = [b[0] * width / pic.shape[1], b[1] * height / pic.shape[0],
                             b[2] * width / pic.shape[1], b[3] * height / pic.shape[0]]
@@ -343,6 +357,7 @@ def write_json(path, data):
 def train(options, stop, publish):
     import cv2
     import numpy as np
+    preprocessing = validate_preprocessing(options.get("preprocessing"))
     dataset = scan_dataset(options, stop)
     train_set, val_set = split_records(dataset)
     output = output_dir(options.get("output_dir"), dataset["sources"])
@@ -350,12 +365,13 @@ def train(options, stop, publish):
     bundle = output / ("svm-" + dataset["task"] + "-" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
     bundle.mkdir()
     publish("session", path=str(bundle))
-    report = dict(status="running", task=dataset["task"], names=dataset["names"], feature=FEATURE,
+    report = dict(status="running", task=dataset["task"], names=dataset["names"], feature=FEATURE_V2,
+                  preprocessing=preprocessing, feature_size=feature_size(preprocessing),
                   train_images=[str(r["image"]) for r in train_set], validation_images=[str(r["image"]) for r in val_set],
                   split_seed=42, caution="验证按原图随机划分；连续帧/同场景仍可能泄漏，需要另拍独立场景验证。")
     write_json(bundle / "report.json", report)
     try:
-        extractor = Features()
+        extractor = Features(preprocessing)
         features, labels = [], []
         rng = random.Random(42)
         for index, record in enumerate(train_set):
@@ -379,7 +395,8 @@ def train(options, stop, publish):
                 raise ValueError("第一版最多训练 10000 个特征样本，请减少图片或目标数量")
             publish("progress", message=f"提取训练特征 {index + 1}/{len(train_set)}", current=index + 1, total=len(train_set))
         check_stop(stop)
-        manifest = dict(format=FORMAT, task=dataset["task"], names=dataset["names"], feature=FEATURE)
+        manifest = dict(format=FORMAT_V2, task=dataset["task"], names=dataset["names"], feature=FEATURE_V2,
+                        preprocessing=preprocessing, feature_size=feature_size(preprocessing))
         if dataset["task"] == "classify":
             svm = fit_svm(features, labels)
             check_stop(stop)
@@ -420,7 +437,8 @@ def train(options, stop, publish):
             report["metrics"] = detection_metrics(val_set, predictions, dataset["names"])
             report["background_samples"] = sum(y == -1 for y in labels)
         check_stop(stop)
-        report.update(status="complete", training_samples=len(features), algorithm="HOG / HSV + linear SVM")
+        report.update(status="complete", training_samples=len(features),
+                      algorithm="HOG / HSV + linear SVM" if preprocessing["use_color"] else "HOG grayscale + linear SVM")
         write_json(bundle / "report.json", report)
         # model.json 是完成标志；停止/异常留下的目录不可被当成已训练模型。
         write_json(bundle / "model.json", manifest)
@@ -432,20 +450,38 @@ def train(options, stop, publish):
         raise
 
 
-def load_bundle(text):
+def read_manifest(text):
+    """轻量读取契约，可在 GUI 读取模型参数而不加载 OpenCV。"""
     root = required_dir(text, "SVM 模型目录")
     path = root / "model.json"
     if not path.is_file() or path.stat().st_size > 1024 * 1024:
         raise ValueError("模型目录缺少完整的 model.json，不能使用未完成训练")
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or manifest.get("feature") != FEATURE:
+    if not isinstance(manifest, dict):
+        raise ValueError("模型索引必须是对象")
+    if manifest.get("format") == FORMAT and manifest.get("feature") == FEATURE:
+        # 旧模型只能使用原默认特征，不允许给旧索引塞入新参数改变语义。
+        if ("preprocessing" in manifest and manifest["preprocessing"] != DEFAULTS or
+                "feature_size" in manifest and manifest["feature_size"] != FEATURE_SIZE):
+            raise ValueError("旧版模型不能改变预处理；请重新训练")
+        manifest["preprocessing"] = dict(DEFAULTS)
+        manifest["feature_size"] = FEATURE_SIZE
+    elif manifest.get("format") == FORMAT_V2 and manifest.get("feature") == FEATURE_V2:
+        config = manifest.get("preprocessing")
+        if not isinstance(config, dict) or set(config) != set(DEFAULTS):
+            raise ValueError("新版模型缺少完整预处理配置，请重新训练")
+        manifest["preprocessing"] = validate_preprocessing(config)
+        if type(manifest.get("feature_size")) is not int or manifest["feature_size"] != feature_size(config):
+            raise ValueError("模型特征维数与预处理尺寸不一致")
+    else:
         raise ValueError("请选择本工具生成的 HOG / HSV SVM 模型目录，不是 .pt 权重")
     names = manifest.get("names")
     if (not isinstance(names, list) or not 1 <= len(names) <= 50 or
             any(not isinstance(n, str) or not n.strip() for n in names) or len(set(names)) != len(names)):
         raise ValueError("模型类别表无效")
     if manifest.get("task") == "classify":
-        models = [load_svm(root / "classifier.xml")]
+        if len(names) < 2:
+            raise ValueError("分类模型至少需要两个类别")
     elif manifest.get("task") == "detect":
         signs, templates = manifest.get("signs"), manifest.get("templates")
         if not isinstance(signs, list) or len(signs) != len(names) or any(type(v) is not int or v not in (-1, 1) for v in signs):
@@ -453,9 +489,16 @@ def load_bundle(text):
         if not isinstance(templates, list) or not 1 <= len(templates) <= 150 or any(
                 not isinstance(t, list) or len(t) != 2 or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 < v <= 1 for v in t) for t in templates):
             raise ValueError("检测模型滑窗尺寸无效")
-        models = [load_svm(root / f"detector-{i}.xml") for i in range(len(names))]
     else:
         raise ValueError("模型任务无效")
+    return manifest
+
+
+def load_bundle(text):
+    manifest = read_manifest(text)
+    root = Path(text).resolve()
+    files = [root / "classifier.xml"] if manifest["task"] == "classify" else [root / f"detector-{i}.xml" for i in range(len(manifest["names"]))]
+    models = [load_svm(path, manifest["feature_size"]) for path in files]
     return manifest, models
 
 
@@ -532,8 +575,11 @@ def predict(options, stop, publish):
     if manifest["task"] == "detect":
         (session / "Annotations").mkdir()
     publish("session", path=str(session))
-    report = dict(status="running", task=manifest["task"], names=manifest["names"], records=[], total=len(images))
-    extractor = Features()
+    report = dict(status="running", task=manifest["task"], names=manifest["names"], records=[], total=len(images),
+                  preprocessing=manifest["preprocessing"], feature=manifest["feature"], feature_size=manifest["feature_size"],
+                  model_dir=str(Path(options["model_dir"]).resolve()), margin=margin, max_windows=max_windows)
+    # 预测只使用模型内参数，绝不使用当前训练控件或 options 的预处理覆盖模型。
+    extractor = Features(manifest["preprocessing"])
     try:
         for index, image in enumerate(images):
             check_stop(stop)

@@ -592,6 +592,31 @@ QTabBar::tab {{
     margin: 0;
     padding: 0;
 }}
+QTabBar#classicPreprocessTabs::tab {{
+    width: 64px;
+    height: 24px;
+    padding: 4px 3px;
+    margin: 0 1px 4px 0;
+    border: 1px solid {border};
+    border-radius: 4px;
+    background: {surf};
+    color: {fg};
+}}
+QTabBar#classicPreprocessTabs::tab:selected {{
+    background: {select_bg};
+    color: {select_fg};
+    border-color: {accent};
+}}
+QTabBar#classicPreprocessTabs::tab:disabled {{
+    color: {muted};
+    background: {bg};
+}}
+QSpinBox[classicParameter="true"]:disabled,
+QDoubleSpinBox[classicParameter="true"]:disabled,
+QComboBox[classicParameter="true"]:disabled,
+QCheckBox[classicParameter="true"]:disabled {{
+    color: {muted};
+}}
 QTextEdit#logbox {{
     background: {pal["log_bg"]};
     color: {pal["log_fg"]};

@@ -1,6 +1,6 @@
-# YOLO 数据集工具箱 4.0 — 技术文档（中文）
+# YOLO 数据集工具箱 4.1 — 技术文档（中文）
 
-软件版本：**4.0**；文档日期：2026-11-22；代码基线：`v4.0` / `259fa87`。
+软件版本：**4.1**；文档日期：2026-11-22；代码基线：本地 `v4.1`；历史 `v4.0` / `259fa87` 保持不变。
 
 面向部署、维护与二次开发。本文以当前 Qt 实现为准，不将旧 tkinter 描述视为现行架构。[English](TECH_DOC.en.md) · [使用说明](README.md) · [更新日志](CHANGELOG.md)。
 
@@ -63,6 +63,7 @@ flowchart TD
 | `live_page.py` / `live_worker.py` / `live_events.py` | 当前推理入口、进程、出现规则与事件存储 |
 | `image_annotations.py` / `opencv_annotations.py` | 图片自动标注；HighGUI人工框编辑 |
 | `classic_page.py` / `classic_worker.py` / `classic_ml.py` | SVM工作区、协议、算法 |
+| `classic_preprocessing.py` | 轻量参数契约、颜色/灰度分支与定位轮廓过滤；重型依赖延迟加载 |
 | `qt_theme.py` / `qt_charts.py` | 五主题、图标、检测/SEG训练指标对比 |
 
 `realtime_panel.py`、`realtime_job.py`、`realtime_core.py` 是未接入当前 GUI 的早期实现，其规则/存储结构不代表现行实时检测。`yolo_tool_tk.py` 和旧 `ui_*` 是历史留档。
@@ -111,15 +112,19 @@ flowchart TD
 
 分类和定位分别训练，预测任务必须匹配模型。
 
-- 特征：64×64图/裁剪；HOG **1764维**＋HSV 8×4×4=**128维**，各自L2后拼接再L2，共**1892维**；`hog64-hsv128-l2-v1`。
-- SVM：OpenCV `C_SVC`，线性核，C=2；CPU，最多10000个特征样本，无自动超参搜索。
+- 默认特征：64×64图/裁剪；HOG **1764维**＋HSV 8×4×4=**128维**，各自L2后拼接再L2，共**1892维**，与4.0逐值一致。4.1宽高可设32–128的16倍数，维数为 `36×((宽−16)/8+1)×((高−16)/8+1)+128`；关闭颜色支路时128维置零。
+- SVM：OpenCV `C_SVC`，线性核，C=2；CPU，最多10000个特征样本，无自动超参搜索；单XML上限64 MB，训练超限失败且不写完成索引，应减小画布或样本。
 - 分类：2–50类，每类至少3张不同图；seed=42，按类约20%验证，至少2训练/1验证。总选一个已学类别，没有可靠“未知物体”拒识。
 - 定位：至少4张图、1–50类，每类至少在3张图出现；每图同名VOC XML。按**原图**划分且每类至少2训练/1验证，裁剪只来自训练图。每类one-vs-rest，其他目标及框外低重叠背景为负样本，至少3个背景裁剪。
 - 搜索：训练框相对尺寸中位数的0.75/1/1.25模板；最长边最多960；映射回原图分别处理宽高。默认最多3000候选（允许200–20000），超限加大步长，可能漏小目标。
 - 后处理：默认有符号SVM间隔阈值0，**不是概率**；同类IoU>0.35做NMS，总计最多100框。
 - 指标：分类准确率、混淆矩阵（行真实/列预测）；定位完整验证图IoU≥0.5匹配计算P/R，**不是mAP**。
 
-模型格式 `opencv-classic-v1`；完整训练才写 `model.json`，它是任务/类别/参数索引，**不是标签**。SVM模型XML不是VOC标签。FileStorage内存序列化兼容中文路径，不用pickle/joblib；只加载可信模型。
+4.1预处理：缩放→亮度/对比度→高斯/中值去噪→Lab亮度CLAHE→颜色/灰度分支。HSV颜色直方图可使用范围掩膜，H下限>上限支持跨0红色范围；灰度支路做固定/Otsu/自适应二值化（可反向）→HSV掩膜→形态学→Canny→HOG。形态学可扩张掩膜边界，颜色直方图仍用原HSV掩膜。核/自适应邻域等在特征画布像素上计算，S/V下限≤上限、奇数核及其他参数均校验。
+
+定位轮廓过滤单独启用：最终HOG灰度输入找非零外轮廓，至少一个轮廓同时满足最小面积、宽高比、圆度、填充率才保留SVM正候选，然后NMS。几何指标映射回原图（面积为像素²），只筛框、不补漏检、不缩框；需二值化/HSV/Canny至少一项启用，分类忽略。三联样图预览只读且拉伸展示，不是精度评估，实际定位按裁剪处理。参数范围及用途见 [SVM操作指南](docs/classic-ml.md)。
+
+新格式 `opencv-classic-v2` / 特征 `hog-hsv128-preprocess-l2-v2`；完整训练才写 `model.json`，保存 `preprocessing` / `feature_size`，训练/预测报告也记录参数。预测**仅用模型保存值**，当前训练控件不能覆盖；改参数需重新训练。「读取模型参数」只读且不加载OpenCV。兼容旧 `opencv-classic-v1` / `hog64-hsv128-l2-v1` 默认特征；4.0不支持新格式，缺参数或SVM维数不一致拒绝加载。索引**不是标签**，SVM XML不是VOC。FileStorage内存序列化兼容中文路径，不用pickle/joblib；只加载可信模型。
 
 精确重复图会拒绝，同场景/连续帧仍可能泄漏。固定特征对复杂背景、遮挡、尺度变化敏感，不保证实时或通用精度；正式效果需另拍独立场景验收。见 [SVM操作指南](docs/classic-ml.md)。
 
@@ -129,7 +134,7 @@ flowchart TD
 |---|---|---|
 | JobRunner / task_jobs | CLI参数，UTF-8日志；`SAVE_DIR:` / `JOB_ERROR:`；读线程队列＋约100ms QTimer | EOF不等于退出，等真实退出码；停止清队列，terminate后等3秒再kill，Windows清理所持进程树 |
 | live_worker / HighGUI | 首行stdin JSON；stdout `YOLO_LIVE:` JSON，type区分消息；后续stdin `stop` | 优先正常停止，5秒后可kill所持进程；实时/图片加载90秒、处理无消息60秒请求停止 |
-| classic_worker | 首行stdin JSON；stdout `CV_ML:` JSON；action为inspect/train/predict；后续stop | 每2秒heartbeat；90秒无活动请求停止，5秒后可kill；区分结束/错误/停止 |
+| classic_worker | 首行stdin JSON；stdout `CV_ML:` JSON；action为inspect/train/predict/preprocess；后续stop | 每2秒heartbeat；90秒无活动请求停止，5秒后可kill；区分结束/错误/停止 |
 
 Windows用 `PeekNamedPipe` 在可读时读取，避免阻塞stdin与原生库加载冲突。首行原始读取避免文本预取控制命令。GUI检查消息大小/JSON/图像；节流保留最新预览，不能将任意stdout字符串当成功。具体字段以worker/page源码为准，不是另行稳定的公共API。
 
@@ -157,7 +162,7 @@ SVM/svm-detect-时间-ID/       detector-N.xml、report.json、model.json
 结果/svm-predict-时间-ID/     previews/、report.json、predictions.csv（分类）或Annotations/（定位）
 ```
 
-GUI目录 `config.json` 记忆本机路径/主题/任务，被Git忽略。**配置schema `version: 2` 不是软件4.0**，显示用 `APP_VERSION`；旧model单值迁移models列表，损坏配置尝试 `.bak` 备份。配置备份不能恢复误删数据集/模型/运行产物。
+GUI目录 `config.json` 记忆本机路径/主题/任务及传统模式参数，被Git忽略。**配置schema `version: 2` 不是软件4.1**，显示用 `APP_VERSION`；旧model单值迁移models列表，损坏配置尝试 `.bak` 备份。旧配置缺预处理时默认；非法预处理提示并恢复默认。配置备份不能恢复误删数据集/模型/运行产物。
 
 ## 10. 安全、恢复与许可
 
@@ -172,6 +177,8 @@ OpenCV两入口：模型应用的**内存试验不保存**；传统工作区**VO
 不可信 `.pt` 反序列化可能执行内容；只用可信权重。报告含路径/硬件，截图含原画面，分享前核查隐私。[MIT许可](LICENSE)不替代Ultralytics/编辑器等依赖许可，商用单独核查。软著定稿资料和历史留档不随本文更新。
 
 ## 11. 验证与缺口
+
+4.1发布验证：**155**项普通单测、**37**项独立Qt单测（传统16＋模型应用21），编译/差异检查，真实Qt→子进程预处理预览/非默认参数分类定位/重载预测/VOC保存通过；旧七步五主题/三档与传统模式五主题/两窗口冒烟通过。参数页签和 `v4.1` 徽标已截图目检，客户配置/合成源数据不变；默认特征逐值兼容、非法参数/维数、64 MB 模型保护覆盖。全部使用隔离合成样本，非真实对象精度验收，复验命令见下及 [CHANGELOG](CHANGELOG.md)。
 
 4.0发布记录：**139**项普通单测、**31**项独立Qt单测通过，原七步五主题/三档窗口、真实Qt→SVM分类/定位、重载、VOC保存备份通过；截图已目检 `v4.0`，隔离配置保证客户配置不变。后续新增测试可改变数量。
 
@@ -191,7 +198,7 @@ Qt/torch检查分进程，避免本机DLL顺序冲突。`docs/run_legacy_qt_smok
 
 ## 12. 版本与维护
 
-`v4.0`保留原发布代码 `259fa87`；本文是随后追加 `main` 的双语文档，不移动标签，不创建额外GitHub Release页面。程序版本、README徽标、技术文档、CHANGELOG同步，递增边界不清楚先确认。
+当前4.1按通过验证的代码生成本地提交/`v4.1`标签；`v4.0`仍指向 `259fa87`，不移动旧标签、不创建GitHub Release页面。程序版本、README徽标、双语文档、CHANGELOG同步，递增边界不清楚先确认。
 
 验证后先本地提交，远程需明确授权；保留无关用户改动、原标签、冻结资料。修改任务入口同时复核互斥/停止/失败输出、类别编号、坐标及备份。
 

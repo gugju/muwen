@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtWidgets import QApplication, QLineEdit, QWidget, QMessageBox
 from classic_page import ClassicPage
+from classic_preprocessing import DEFAULTS
 
 
 class Host(QWidget):
@@ -60,7 +61,7 @@ class PageTests(unittest.TestCase):
     def test_other_jobs_block_all_launches(self):
         self.host._light_busy = True
         with patch.object(self.page, "_launch") as launch:
-            for action in ("inspect", "train", "predict"):
+            for action in ("inspect", "train", "predict", "preprocess"):
                 self.page.start(action)
             self.page.start_annotation()
         launch.assert_not_called()
@@ -114,8 +115,85 @@ class PageTests(unittest.TestCase):
         self.page.set_external_busy(True)
         self.assertFalse(self.page.train_button.isEnabled())
         self.assertFalse(self.page.predict_button.isEnabled())
+        self.assertFalse(self.page.preprocess_button.isEnabled())
+        self.assertFalse(self.page.model_parameters_button.isEnabled())
         self.page.set_external_busy(False)
         self.assertTrue(self.page.inspect_button.isEnabled())
+
+    def test_preprocessing_roundtrip_and_reset(self):
+        self.page.preprocess_widgets["width"].setValue(48)
+        self.page.preprocess_widgets["threshold"].setCurrentIndex(2)
+        self.page.preprocess_widgets["blur"].setCurrentIndex(1)
+        self.page.ed_preview.setText("样图.png")
+        other = ClassicPage(self.host)
+        other.load_config(self.page.get_config())
+        self.assertEqual(other.get_config(), self.page.get_config())
+        other.reset_preprocessing_button.click()
+        self.assertEqual(other.get_config()["preprocessing"], DEFAULTS)
+
+    def test_old_configuration_uses_defaults_invalid_config_warns(self):
+        self.page.load_config({})
+        self.assertEqual(self.page.get_config()["preprocessing"], DEFAULTS)
+        self.page.load_config(dict(preprocessing=dict(width=63)))
+        self.assertEqual(self.page.get_config()["preprocessing"], DEFAULTS)
+        self.assertTrue(self.page.had_error)
+        self.assertIn("保存的预处理配置无效", self.page.error.text())
+
+    def test_mode_dependent_controls(self):
+        self.assertFalse(self.page.preprocess_widgets["threshold_value"].isEnabled())
+        self.assertFalse(self.page.preprocess_tabs.isTabEnabled(3))
+        self.page.preprocess_widgets["threshold"].setCurrentIndex(1)
+        self.assertTrue(self.page.preprocess_widgets["threshold_value"].isEnabled())
+        self.page.preprocess_widgets["threshold"].setCurrentIndex(3)
+        self.assertTrue(self.page.preprocess_widgets["adaptive_c"].isEnabled())
+        self.assertFalse(self.page.preprocess_widgets["threshold_value"].isEnabled())
+        self.page.cb_task.setCurrentIndex(1)
+        self.assertTrue(self.page.preprocess_tabs.isTabEnabled(3))
+
+    def test_preview_only_needs_image_and_current_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            image = Path(temp) / "a.png"
+            image.write_bytes(b"child decodes")
+            self.page.ed_preview.setText(str(image))
+            with patch.object(self.page, "_launch") as launch:
+                self.page.start("preprocess")
+            action, options = launch.call_args.args
+            self.assertEqual(action, "preprocess")
+            self.assertEqual(options["preprocessing"], DEFAULTS)
+        self.page.preprocess_widgets["width"].setValue(63)
+        with patch.object(self.page, "_launch") as launch:
+            self.page.start("preprocess")
+        launch.assert_not_called()
+
+    def test_prediction_does_not_validate_current_training_parameters(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = root / "a.png"
+            image.write_bytes(b"child decodes")
+            self.page.ed_model.setText(str(root))
+            self.page.ed_source.setText(str(image))
+            self.page.ed_predict_output.setText(str(root / "out"))
+            self.page.preprocess_widgets["width"].setValue(63)
+            with patch.object(self.page, "_launch") as launch:
+                self.page.start("predict")
+            self.assertEqual(launch.call_args.args[0], "predict")
+
+    def test_read_model_parameters_is_readonly_and_does_not_import_cv2(self):
+        import json
+        import classic_ml as ml
+        from classic_preprocessing import feature_size
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            p = dict(DEFAULTS, width=48)
+            text = json.dumps(dict(format=ml.FORMAT_V2, feature=ml.FEATURE_V2, feature_size=feature_size(p),
+                                   preprocessing=p, task="classify", names=["a", "b"]))
+            (root / "model.json").write_text(text, encoding="utf-8")
+            self.page.ed_model.setText(str(root))
+            self.page._read_model_parameters()
+            self.assertEqual(self.page.get_config()["preprocessing"], p)
+            self.assertEqual((root / "model.json").read_text(encoding="utf-8"), text)
+        self.assertNotIn("cv2", sys.modules)
+        self.assertNotIn("torch", sys.modules)
 
 
 if __name__ == "__main__":

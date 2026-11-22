@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 4.0 — Technical Documentation (English)
+# YOLO Dataset Toolkit 4.1 — Technical Documentation (English)
 
-Application version: **4.0**; document date: 2026-11-22; code baseline: `v4.0` / `259fa87`.
+Application version: **4.1**; document date: 2026-11-22; code baseline: local `v4.1`; historical `v4.0` / `259fa87` remains unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -63,6 +63,7 @@ flowchart TD
 | `live_page.py` / `live_worker.py` / `live_events.py` | Active inference UI/process, appearance rules, event storage |
 | `image_annotations.py` / `opencv_annotations.py` | Image auto-labeling; HighGUI manual boxes |
 | `classic_page.py` / `classic_worker.py` / `classic_ml.py` | SVM workspace, protocol, algorithms |
+| `classic_preprocessing.py` | Lightweight parameter contract, color/grayscale branches and localization contour filtering; lazy heavy imports |
 | `qt_theme.py` / `qt_charts.py` | Five themes, icons, detect/SEG training comparisons |
 
 `realtime_panel.py`, `realtime_job.py`, and `realtime_core.py` are early implementations not connected to the current GUI. Their rules/storage do not describe active live inference. `yolo_tool_tk.py` and old `ui_*` modules are archives.
@@ -111,15 +112,19 @@ Image auto-labeling exports original IDs in YOLO detect/SEG labels, image copies
 
 Classification/localization train separately; prediction tasks must match models.
 
-- Features: 64×64 images/crops; **1764-dimensional** HOG + 8×4×4=**128-dimensional** HSV; L2-normalize separately, concatenate, normalize again: **1892 dimensions**, `hog64-hsv128-l2-v1`.
-- SVM: OpenCV `C_SVC`, linear kernel, C=2; CPU, up to 10000 feature samples, no automatic hyperparameter search.
+- Default features: 64×64 images/crops; **1764-dimensional** HOG + 8×4×4=**128-dimensional** HSV; L2-normalize separately, concatenate, normalize again: **1892 dimensions**, bit-identical to 4.0. In 4.1, width/height range from 32 to 128 in multiples of 16; dimensions are `36×((width−16)/8+1)×((height−16)/8+1)+128`. Disabling color zeroes the 128-dimensional branch.
+- SVM: OpenCV `C_SVC`, linear kernel, C=2; CPU, up to 10000 feature samples, no automatic hyperparameter search; each XML is capped at 64 MB. Oversize training fails without a completion index; reduce canvas size or samples.
 - Classification: 2–50 classes, ≥3 distinct images/class; seed=42, about 20% per-class validation, ≥2 training/1 validation images. Always chooses a learned class; no reliable unknown-object rejection.
 - Localization: ≥4 images, 1–50 classes, each in ≥3 images, same-stem VOC XML for every image. Split by **original image** with ≥2 training/1 validation images per class; crops come only from training images. One-vs-rest per class, other objects and low-overlap background regions as negatives, ≥3 background crops.
 - Search: 0.75/1/1.25 templates from median relative training-box sizes; longest side ≤960, separate-axis mapping back. Default cap 3000 candidates (allowed 200–20000); overflow increases stride and can miss small objects.
 - Postprocessing: default signed SVM margin threshold 0, **not probability**; same-class IoU>0.35 NMS, ≤100 boxes in total.
 - Metrics: classification accuracy/confusion matrix (true rows/predicted columns); full-image localization matches at IoU≥0.5 for P/R, **not mAP**.
 
-Format `opencv-classic-v1`; `model.json` is written only on complete training and indexes task/classes/parameters, **not labels**. SVM XML models are not VOC labels. In-memory FileStorage handles Unicode paths without pickle/joblib; load trusted models only.
+4.1 preprocessing: resize → brightness/contrast → Gaussian/median denoising → Lab-lightness CLAHE → color/grayscale branches. HSV histograms optionally use a range mask; H lower>upper wraps across zero for red. The grayscale branch applies fixed/Otsu/adaptive thresholding (optional inverse) → HSV mask → morphology → Canny → HOG. Morphology may expand mask boundaries; color histograms still use the original HSV mask. Kernels/adaptive neighborhoods use feature-canvas pixels. S/V bounds, odd kernels and other parameters are validated.
+
+Optional localization contour filtering finds external nonzero contours in the final HOG input. A positive SVM candidate survives only if at least one contour meets every area/aspect/circularity/fill condition, before NMS. Geometry maps back to the original image (area in pixel²). It filters existing boxes, cannot recover misses or tighten boxes, requires thresholding/HSV/Canny, and is ignored for classification. The read-only, stretched three-panel preview is not an accuracy evaluation; actual localization processes crops. Parameter ranges and usage: [SVM guide](docs/classic-ml.md).
+
+New format: `opencv-classic-v2`, feature ID `hog-hsv128-preprocess-l2-v2`. `model.json` is written only on complete training with `preprocessing` / `feature_size`; training/prediction reports also record parameters. Prediction **only uses saved model values**, never current training controls; changed parameters require retraining. Reading model parameters is read-only and does not import OpenCV. Legacy `opencv-classic-v1` / `hog64-hsv128-l2-v1` models retain defaults; 4.0 cannot read v2. Missing parameters or mismatched SVM dimensions are rejected. Indexes are **not labels**, and SVM XML is not VOC. In-memory FileStorage handles Unicode paths without pickle/joblib; load trusted models only.
 
 Exact duplicate images are rejected, but same-scene/consecutive frames can still leak. Fixed features are sensitive to clutter, occlusion, and scale changes. No real-time/general-accuracy guarantee; accept real performance using independently captured scenes. See [SVM guide](docs/classic-ml.md).
 
@@ -129,7 +134,7 @@ Exact duplicate images are rejected, but same-scene/consecutive frames can still
 |---|---|---|
 | JobRunner / task_jobs | CLI arguments, UTF-8 logs; `SAVE_DIR:` / `JOB_ERROR:`; reader-thread queue + ~100ms QTimer | EOF is not exit; wait for actual exit code. Stop clears queue, terminates, waits 3 seconds before kill, cleans owned Windows process tree |
 | live_worker / HighGUI | First stdin JSON line; stdout `YOLO_LIVE:` JSON with type; subsequent stdin `stop` | Prefer graceful stop, kill owned process after 5 seconds if needed; live/image loading 90 seconds or no processing messages for 60 seconds requests stop |
-| classic_worker | First stdin JSON; stdout `CV_ML:` JSON; action inspect/train/predict; subsequent stop | Heartbeat every 2 seconds; 90 seconds inactive requests stop, kill after 5 seconds if needed; distinguish ended/error/stopped |
+| classic_worker | First stdin JSON; stdout `CV_ML:` JSON; action inspect/train/predict/preprocess; subsequent stop | Heartbeat every 2 seconds; 90 seconds inactive requests stop, kill after 5 seconds if needed; distinguish ended/error/stopped |
 
 Windows uses `PeekNamedPipe` for readable-only stdin consumption, avoiding blocking/native-library loading conflicts. Raw first-line reads prevent text-buffer prefetch of control commands. GUI validates size/JSON/images and preserves newest throttled previews. Arbitrary stdout text does not prove success. Worker/page source defines exact fields, not a separately stable public API.
 
@@ -157,7 +162,7 @@ svm/svm-detect-time-ID/      detector-N.xml, report.json, model.json
 results/svm-predict-time-ID/ previews/, report.json, predictions.csv (classification) or Annotations/ (localization)
 ```
 
-GUI-side `config.json` remembers paths/themes/tasks and is Git-ignored. **Schema `version: 2` is not application 4.0**; display uses `APP_VERSION`. Legacy model values migrate to models lists; corrupt configuration is backed up to `.bak` where possible. Config backup does not recover deleted datasets/models/runtime output.
+GUI-side `config.json` remembers paths/themes/tasks and traditional-mode parameters and is Git-ignored. **Schema `version: 2` is not application 4.1**; display uses `APP_VERSION`. Legacy model values migrate to models lists; corrupt configuration is backed up to `.bak` where possible. Missing preprocessing uses defaults; invalid saved preprocessing shows a warning and resets to defaults. Config backup does not recover deleted datasets/models/runtime output.
 
 ## 10. Safety, Recovery, and Licensing
 
@@ -172,6 +177,8 @@ Failures/stops can leave reports/staging; missing completion markers do not mean
 Untrusted `.pt` deserialization may execute content; use trusted weights. Reports expose paths/hardware; snapshots contain source imagery. Review privacy before sharing. The repository [MIT license](LICENSE) does not replace Ultralytics/editor/dependency licenses; review commercial terms separately. Frozen copyright materials and archives are unchanged by this documentation.
 
 ## 11. Verification and Gaps
+
+4.1 verification passed: **155** ordinary tests, **37** separate Qt tests (16 traditional + 21 model applications), compile/diff checks, real Qt→subprocess preprocessing previews/nondefault classification and localization/reload/prediction/VOC saving. Legacy seven-step/five-theme/three-size and traditional-mode five-theme/two-size smoke passed. Parameter tabs and the `v4.1` badge were visually checked; customer config/synthetic sources remained unchanged. Tests cover bit-identical defaults, invalid parameters/dimensions, and the 64 MB model guard. All training used isolated synthetic data, not real-object accuracy acceptance. Reproduction commands below and in [CHANGELOG](CHANGELOG.md).
 
 4.0 release evidence: **139** ordinary tests, **31** separate Qt tests, original seven-step/five-theme/three-size smoke, real Qt→SVM classification/localization, reload, VOC save/backup passed. Screenshots were inspected for `v4.0`; isolated configs preserved customer settings. Future tests can change counts.
 
@@ -191,7 +198,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-`v4.0` retains original release code `259fa87`. This bilingual documentation is appended to `main` afterward, without moving the tag or creating a separate GitHub Release page. Keep application version/README badge/technical docs/CHANGELOG synchronized; clarify ambiguous increments first.
+Verified 4.1 code receives a local commit/`v4.1` tag; `v4.0` remains at `259fa87`. No old tag is moved and no GitHub Release page is created. Keep application version/README badge/bilingual docs/CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

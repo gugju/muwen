@@ -6,13 +6,13 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-4.0-brightgreen)
+![Version](https://img.shields.io/badge/Version-4.1-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
 
-**4.0（2026-11-22）**：整合 Qt 七步训练、模型应用与传统机器学习三个工作区，保留原工作流及数据。版本变化见 [更新日志](CHANGELOG.md)。
+**4.1（2026-11-22）**：传统机器学习新增常用预处理调节、三联样图预览与定位轮廓过滤。训练保存参数，预测自动读取；兼容 4.0 SVM 模型。原三工作区及数据保持不变。版本变化见 [更新日志](CHANGELOG.md)。
 
-4.0 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+4.1 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -128,8 +128,8 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 4.0 中文技术文档
-├── TECH_DOC.en.md      # 4.0 English technical documentation
+├── TECH_DOC.zh-CN.md   # 4.1 中文技术文档
+├── TECH_DOC.en.md      # 4.1 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）

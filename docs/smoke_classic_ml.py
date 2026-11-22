@@ -29,7 +29,7 @@ def until(app, condition, timeout=45):
 def main():
     config = REPO / "config.json"
     original_config = config.read_bytes() if config.exists() else None
-    shots = REPO.parent / "qt_shots_classic_ml" / time.strftime("%Y%m%d-%H%M%S")
+    shots = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else REPO.parent / "qt_shots_classic_ml" / time.strftime("%Y%m%d-%H%M%S")
     shots.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="qt_classic_ml_") as temp:
         root = Path(temp)
@@ -49,6 +49,15 @@ def main():
         page.ed_data.setText(str(classes))
         page.ed_train_output.setText(str(root / "模型输出"))
         page.ed_predict_output.setText(str(root / "预测输出"))
+        page.ed_preview.setText(str(classes / "红圆" / "样本0.png"))
+        page.preprocess_widgets["width"].setValue(48)
+        page.preprocess_widgets["blur"].setCurrentIndex(1)
+        page.preprocess_widgets["threshold"].setCurrentIndex(2)
+        page.start("preprocess")
+        until(app, lambda: not page.is_running)
+        assert not page.had_error, page.error.text()
+        assert not page.preview.image.isNull() and "48×64" in page.summary.text()
+        win.grab().save(str(shots / "preprocessing_preview.png"))
         page.start("inspect")
         until(app, lambda: not page.is_running)
         assert not page.had_error, page.error.text()
@@ -59,6 +68,10 @@ def main():
         assert not page.had_error, page.error.text()
         classifier = Path(page.ed_model.text())
         assert (classifier / "classifier.xml").is_file() and (classifier / "model.json").is_file()
+        params = json.loads((classifier / "model.json").read_text(encoding="utf-8"))["preprocessing"]
+        assert params["width"] == 48 and params["threshold"] == "otsu"
+        # Current UI parameters cannot change prediction; model config is authoritative.
+        page.reset_preprocessing_button.click()
         page.ed_source.setText(str(classes / "红圆" / "样本0.png"))
         page.start("predict")
         until(app, lambda: not page.is_running)
@@ -66,10 +79,15 @@ def main():
         assert page.results.item(0, 1).text() == "红圆"
         assert not page.preview.image.isNull()
         assert (Path(page.session_dir) / "predictions.csv").is_file()
+        assert json.loads((Path(page.session_dir) / "report.json").read_text(encoding="utf-8"))["preprocessing"] == params
+        page._read_model_parameters()
+        assert page.get_config()["preprocessing"] == params
         win.grab().save(str(shots / "classify.png"))
         page.cb_task.setCurrentIndex(1)
         page.ed_data.setText(str(images))
         page.ed_labels.setText(str(labels))
+        page.preprocess_widgets["filter_enabled"].setChecked(True)
+        page.preprocess_widgets["min_area"].setValue(5)
         page.start("inspect")
         until(app, lambda: not page.is_running)
         assert not page.had_error, page.error.text()
@@ -87,9 +105,20 @@ def main():
         assert report["records"][0]["detections"]
         assert (prediction / "Annotations" / "图0.xml").is_file()
         assert not page.preview.image.isNull()
+        page.ed_preview.setText(str(images / "图0.png"))
+        page.start("preprocess")
+        until(app, lambda: not page.is_running)
+        assert not page.had_error, page.error.text()
+        for tab in range(4):
+            page.preprocess_tabs.setCurrentIndex(tab)
+            page.controls_scroll.ensureWidgetVisible(page.preprocess_tabs)
+            app.processEvents()
+            assert page.preprocess_tabs.tabBar().height() >= 24, "preprocessing tabs hidden by theme"
+            win.grab().save(str(shots / f"preprocessing_tab_{tab}.png"))
         # 五主题与小/大窗口。
         for theme in ("paper", "dark", "light", "midnight", "contrast"):
             win.apply_theme(theme)
+            assert page.preprocess_tabs.tabBar().height() >= 24
             for width, height in ((900, 700), (1400, 900)):
                 win.resize(width, height)
                 end = time.monotonic() + .15

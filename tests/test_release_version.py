@@ -41,6 +41,12 @@ class ReleaseVersionTests(unittest.TestCase):
         self.assertTrue(versions, "CHANGELOG must contain a versioned release")
         self.assertEqual(versions[0], self.number)
 
+    def test_bilingual_technical_docs_match_current_version(self):
+        for filename in ("TECH_DOC.zh-CN.md", "TECH_DOC.en.md"):
+            doc = (REPO / filename).read_text(encoding="utf-8")
+            self.assertIn(self.number, doc.splitlines()[0])
+            self.assertIn(f"**{self.number}**", doc.splitlines()[2])
+
 
 if __name__ == "__main__":
     unittest.main()

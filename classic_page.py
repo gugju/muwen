@@ -8,10 +8,11 @@ import time
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QImage
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                               QGroupBox, QHBoxLayout, QHeaderView, QLineEdit, QMessageBox,
                               QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSplitter,
-                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                              QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from classic_preprocessing import DEFAULTS, PARAMETERS, feature_size, validate_preprocessing
 from live_page import VideoPreview, label
 
 
@@ -68,7 +69,7 @@ class ClassicPage(QWidget):
         self.state = label("尚未训练", "badge")
         head.addWidget(self.state)
         layout.addLayout(head)
-        layout.addWidget(label("类别文件夹 / VOC XML → HOG＋颜色特征 → 线性 SVM → 整图类别 / 目标框", "muted"))
+        layout.addWidget(label("类别文件夹 / VOC XML → 可调预处理 → HOG＋颜色特征 → SVM → 类别 / 目标框", "muted"))
         split = QSplitter(Qt.Horizontal)
         layout.addWidget(split, 1)
         controls = QWidget()
@@ -96,6 +97,8 @@ class ClassicPage(QWidget):
         self.inspect_button.clicked.connect(lambda: self.start("inspect"))
         form.addRow(self.inspect_button)
         settings.addWidget(task_group)
+        preprocess_group = self._build_preprocessing()
+        settings.addWidget(preprocess_group)
         train_group = QGroupBox("训练 · CPU，不使用 YOLO 权重")
         train_form = QFormLayout(train_group)
         self.path_row(train_form, "模型输出", "train_output", "独立目录，每次训练新建模型会话")
@@ -107,6 +110,10 @@ class ClassicPage(QWidget):
         predict_group = QGroupBox("预测 · 使用本工具训练的 SVM")
         predict_form = QFormLayout(predict_group)
         self.path_row(predict_form, "模型目录", "model", "选择含 model.json 的已完成模型目录")
+        self.model_parameters_button = QPushButton("读取模型参数到训练控件")
+        self.model_parameters_button.clicked.connect(self._read_model_parameters)
+        predict_form.addRow(self.model_parameters_button)
+        predict_form.addRow(label("预测自动使用模型中保存的预处理；上面的调节仅用于新训练与参数预览。改参数后需重新训练。", "info"))
         self.path_row(predict_form, "预测图片", "source", "单张图片或平铺图片目录")
         source_file = QPushButton("选择单张图片…")
         source_file.clicked.connect(self._choose_image)
@@ -128,6 +135,7 @@ class ClassicPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(controls)
+        self.controls_scroll = scroll
         scroll.setMinimumWidth(320)
         scroll.setMaximumWidth(405)
         split.addWidget(scroll)
@@ -177,9 +185,116 @@ class ClassicPage(QWidget):
         self.error.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.error.hide()
         layout.addWidget(self.error)
-        self.groups = [task_group, train_group, predict_group]
+        self.groups = [task_group, preprocess_group, train_group, predict_group]
         self.cb_task.currentIndexChanged.connect(self._task_changed)
         self._task_changed()
+
+    def _build_preprocessing(self):
+        group = QGroupBox("预处理 · 新训练参数")
+        layout = QVBoxLayout(group)
+        layout.addWidget(label("颜色与灰度分支分别处理；默认与 4.0 相同。先看预览，再训练。", "muted"))
+        self.preprocess_tabs = QTabWidget()
+        self.preprocess_tabs.tabBar().setObjectName("classicPreprocessTabs")
+        self.preprocess_widgets = {}
+        for title, parameters in PARAMETERS.items():
+            tab = QWidget()
+            form = QFormLayout(tab)
+            form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+            form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+            for key, name, default, bounds, tooltip in parameters:
+                if type(default) is bool:
+                    widget = QCheckBox(name)
+                    widget.toggled.connect(self._preprocess_changed)
+                    form.addRow(widget)
+                elif type(default) is str:
+                    widget = QComboBox()
+                    for text, data in bounds:
+                        widget.addItem(text, data)
+                    widget.currentIndexChanged.connect(self._preprocess_changed)
+                    form.addRow(label(name), widget)
+                else:
+                    widget = QSpinBox() if type(default) is int else QDoubleSpinBox()
+                    widget.setRange(bounds[0], bounds[1])
+                    widget.setSingleStep(bounds[2])
+                    if isinstance(widget, QDoubleSpinBox):
+                        widget.setDecimals(2)
+                    widget.valueChanged.connect(self._preprocess_changed)
+                    form.addRow(label(name), widget)
+                widget.setToolTip(tooltip)
+                widget.setProperty("classicParameter", True)
+                widget.setObjectName("classic_preprocess_" + key)
+                self.preprocess_widgets[key] = widget
+            short_title = {"灰度 / 掩膜": "灰度/HSV", "形态 / 边缘": "形态/边缘"}.get(title, title)
+            self.preprocess_tabs.addTab(tab, short_title)
+        layout.addWidget(self.preprocess_tabs)
+        self.feature_hint = label("", "info")
+        layout.addWidget(self.feature_hint)
+        self.reset_preprocessing_button = QPushButton("恢复 4.0 默认预处理")
+        self.reset_preprocessing_button.clicked.connect(lambda: self._load_preprocessing(DEFAULTS))
+        layout.addWidget(self.reset_preprocessing_button)
+        preview_form = QFormLayout()
+        self.path_row(preview_form, "预览样图", "preview", "选择一张代表图片；只读，不保存", file=True)
+        layout.addLayout(preview_form)
+        self.preprocess_button = QPushButton("预览当前训练参数")
+        self.preprocess_button.clicked.connect(lambda: self.start("preprocess"))
+        layout.addWidget(self.preprocess_button)
+        self._load_preprocessing(DEFAULTS)
+        return group
+
+    def _preprocessing(self):
+        values = {}
+        for key, widget in self.preprocess_widgets.items():
+            values[key] = widget.isChecked() if isinstance(widget, QCheckBox) else widget.currentData() if isinstance(widget, QComboBox) else widget.value()
+        return values
+
+    def _load_preprocessing(self, value):
+        config = validate_preprocessing(value)
+        for key, val in config.items():
+            widget = self.preprocess_widgets[key]
+            widget.blockSignals(True)
+            if isinstance(widget, QCheckBox):
+                widget.setChecked(val)
+            elif isinstance(widget, QComboBox):
+                widget.setCurrentIndex(widget.findData(val))
+            else:
+                widget.setValue(val)
+            widget.blockSignals(False)
+        self._preprocess_changed()
+
+    def _preprocess_changed(self, *_args):
+        if not hasattr(self, "feature_hint"):
+            return
+        p = self._preprocessing()
+        active = {
+            "blur_kernel": p["blur"] != "none", "blur_sigma": p["blur"] == "gaussian",
+            "clahe_clip": p["clahe"], "clahe_grid": p["clahe"],
+            "threshold_value": p["threshold"] == "fixed", "inverse": p["threshold"] != "none",
+            "adaptive_block": p["threshold"].startswith("adaptive_"), "adaptive_c": p["threshold"].startswith("adaptive_"),
+            **{key: p["hsv_enabled"] for key in ("h_min", "h_max", "s_min", "s_max", "v_min", "v_max")},
+            **{key: p["morph"] != "none" for key in ("morph_shape", "morph_kernel", "morph_iterations")},
+            "canny_low": p["canny"], "canny_high": p["canny"],
+            **{key: p["filter_enabled"] for key in ("min_area", "aspect_min", "aspect_max", "min_circularity", "min_fill")},
+        }
+        for key, enabled in active.items():
+            self.preprocess_widgets[key].setEnabled(enabled)
+        try:
+            validate_preprocessing(p)
+            self.feature_hint.setText(f'{p["width"]}×{p["height"]} · {feature_size(p)} 维特征 · ' + ("HOG＋HSV" if p["use_color"] else "HOG 灰度，颜色支路置零"))
+        except ValueError as exc:
+            self.feature_hint.setText(str(exc))
+
+    def _read_model_parameters(self):
+        if not self._can_start():
+            return
+        try:
+            from classic_ml import read_manifest
+            manifest = read_manifest(self.ed_model.text().strip())
+            self._load_preprocessing(manifest["preprocessing"])
+            self.cb_task.setCurrentIndex(self.cb_task.findData(manifest["task"]))
+            self.error.hide()
+            self.summary.setText("已读取模型的预处理参数与任务到训练控件；模型文件未改动。")
+        except (ValueError, OSError, TypeError) as exc:
+            self._error(str(exc))
 
     def _task_changed(self):
         detect = self.cb_task.currentData() == "detect"
@@ -189,6 +304,9 @@ class ClassicPage(QWidget):
         self.manual_classes.setVisible(detect)
         self.classes_label.setVisible(detect)
         self.annotate_button.setVisible(detect)
+        self.preprocess_tabs.setTabEnabled(3, detect)
+        if not detect and self.preprocess_tabs.currentIndex() == 3:
+            self.preprocess_tabs.setCurrentIndex(0)
         self.data_hint.setText("平铺图片＋同名 VOC XML。先画框，按 S 保存；空 XML 表示已确认背景。" if detect else "父目录下每个文件夹名是一个类别；图片放在类别文件夹内，不再套 train / val。")
 
     def _choose_image(self):
@@ -200,16 +318,22 @@ class ClassicPage(QWidget):
         return dict(task=self.cb_task.currentData(), data_dir=self.ed_data.text().strip(), labels_dir=self.ed_labels.text().strip(),
                     manual_classes=self.manual_classes.text().strip(), train_output=self.ed_train_output.text().strip(),
                     model_dir=self.ed_model.text().strip(), predict_source=self.ed_source.text().strip(),
-                    predict_output=self.ed_predict_output.text().strip(), margin=self.sp_margin.value(), max_windows=self.sp_windows.value())
+                    predict_output=self.ed_predict_output.text().strip(), margin=self.sp_margin.value(), max_windows=self.sp_windows.value(),
+                    preprocessing=self._preprocessing(), preview_source=self.ed_preview.text().strip())
 
     def load_config(self, config):
         self.cb_task.setCurrentIndex(max(0, self.cb_task.findData(config.get("task", "classify"))))
         for ed, key in ((self.ed_data, "data_dir"), (self.ed_labels, "labels_dir"), (self.manual_classes, "manual_classes"),
                         (self.ed_train_output, "train_output"), (self.ed_model, "model_dir"), (self.ed_source, "predict_source"),
-                        (self.ed_predict_output, "predict_output")):
+                        (self.ed_predict_output, "predict_output"), (self.ed_preview, "preview_source")):
             ed.setText(config.get(key, ""))
         self.sp_margin.setValue(float(config.get("margin", 0)))
         self.sp_windows.setValue(int(config.get("max_windows", 3000)))
+        try:
+            self._load_preprocessing(config.get("preprocessing"))
+        except ValueError as exc:
+            self._load_preprocessing(DEFAULTS)
+            self._error("保存的预处理配置无效，已恢复默认：" + str(exc))
 
     def _python(self):
         path = Path(self.host.ed_python.text().strip())
@@ -235,12 +359,18 @@ class ClassicPage(QWidget):
             options["action"] = action
             options["output_dir"] = options["predict_output"] if action == "predict" else options["train_output"]
             from classic_ml import output_dir, required_dir
+            if action != "predict":
+                validate_preprocessing(options["preprocessing"])
             if action in ("inspect", "train"):
                 sources = [required_dir(options["data_dir"], "训练图片目录")]
                 if options["task"] == "detect":
                     sources.append(required_dir(options["labels_dir"], "VOC XML 目录"))
                 if action == "train":
                     output_dir(options["output_dir"], sources)
+            elif action == "preprocess":
+                source = Path(options["preview_source"])
+                if not options["preview_source"] or not source.is_file() or source.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+                    raise ValueError("请选择一张 JPG/JPEG/PNG 预览样图")
             else:
                 required_dir(options["model_dir"], "SVM 模型目录")
                 if not options["predict_source"] or not Path(options["predict_source"]).exists():
@@ -310,6 +440,9 @@ class ClassicPage(QWidget):
             self.predict_button.setEnabled(not busy)
             self.inspect_button.setEnabled(not busy)
             self.annotate_button.setEnabled(not busy)
+            self.preprocess_button.setEnabled(not busy)
+            self.reset_preprocessing_button.setEnabled(not busy)
+            self.model_parameters_button.setEnabled(not busy)
 
     def _error(self, message):
         self.had_error = True
@@ -352,6 +485,8 @@ class ClassicPage(QWidget):
         elif kind == "inspected":
             self.summary.setText(f'{data["total"]} 张 · 训练 {data["train"]} / 验证 {data["validation"]}\n类别：' + "、".join(data["names"]))
             self.log.appendPlainText("数据检查通过；未写入数据或启动训练。")
+        elif kind == "preprocessed":
+            self.summary.setText(f'当前参数预览 · {data["width"]}×{data["height"]} / {data["feature_size"]} 维\n左原图、中颜色支路、右 HOG 输入；定位实际按候选裁剪处理。预览不评估识别准确率。')
         elif kind == "trained":
             self.ed_model.setText(data["path"])
             report = data["report"]
