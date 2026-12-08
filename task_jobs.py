@@ -14,6 +14,7 @@ from unittest.mock import patch
 import annotation_io
 import dataset_sources
 import tool_core as core
+import training_analysis
 
 
 def offline_job(function):
@@ -46,10 +47,14 @@ def offline_job(function):
 
 
 def local_model_path(model):
-    candidates = [Path(model), Path(__file__).parent / model]
-    for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate.resolve())
+    try:
+        model_path = Path(model).expanduser()
+        candidates = [model_path, Path(__file__).parent / model_path]
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate.resolve())
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise core.JobError(f"无法访问本地模型: {model}：{exc}") from exc
     raise core.JobError(
         f"本地模型不存在: {model}\n为避免隐式联网下载，请先下载完整权重，再在软件中选择文件。\n"
         "下载页: https://github.com/ultralytics/assets/releases")
@@ -104,6 +109,11 @@ def run_train_task(dataset_root, model, project_root, task="detect", *,
     core.log(f"＝ 开始训练: {Path(model).name} ({task})")
     y.train(**kwargs)
     save_dir = str(y.trainer.save_dir)
+    try:
+        analysis_path = training_analysis.save_analysis(save_dir, task=task, dataset_report=report)
+        core.log(f"  训练诊断: {analysis_path}")
+    except (OSError, training_analysis.AnalysisError) as exc:
+        core.log(f"  训练已完成，未能生成诊断报告: {exc}")
     core.log(f"＝ 训练完成: {save_dir}")
     core.log(f"SAVE_DIR: {save_dir}")
     return save_dir

@@ -1,6 +1,6 @@
-# YOLO 数据集工具箱 4.1.1 — 技术文档（中文）
+# YOLO 数据集工具箱 4.2 — 技术文档（中文）
 
-软件版本：**4.1.1**；文档日期：2026-12-08；保留历史 `v4.1` 和 `v4.0` 标签。
+软件版本：**4.2**；文档日期：2026-12-08；保留历史 `v4.1` 和 `v4.0` 标签。
 
 面向部署、维护与二次开发。本文以当前 Qt 实现为准，不将旧 tkinter 描述视为现行架构。[English](TECH_DOC.en.md) · [使用说明](README.md) · [更新日志](CHANGELOG.md)。
 
@@ -60,6 +60,7 @@ flowchart TD
 | `tool_core.py` / `task_jobs.py` | 原抽帧/抽样/配对/划分；新检测/SEG入口及离线保护 |
 | `annotation_io.py` | 标签校验、格式转换、统一几何、训练副本 |
 | `dataset_sources.py` / `editor_sources.py` | 外部训练解析；外部编辑快照、准备与同步 |
+| `external_split.py` / `training_analysis.py` | 只读检查与生成划分副本；YOLO 本地指标诊断、报告和参数建议 |
 | `annotation_tools.py` / `annotation_dialogs.py` | 编辑器适配、转换窗口与安装指引 |
 | `environment_check.py` / `environment_probe.py` / `environment_dialog.py` | 有界发现、隔离依赖/GPU检查、Qt报告 |
 | `live_page.py` / `live_worker.py` / `live_events.py` | 当前推理入口、进程、出现规则与事件存储 |
@@ -82,7 +83,9 @@ flowchart TD
 
 现有 YOLO 默认 epochs=300、imgsz=224、batch=32、patience=50、workers=2，并非所有目标的最优设置。小目标可增大 imgsz，显存不足降低 batch；高级参数留空不强制覆盖框架默认。
 
-外部训练选择分别包含 `train/val`（可选 test）的图片/标签**父目录**；外部微调选择**具体子集或平铺目录**。不自动划分外部平铺数据，不解析 YAML 任意分割路径列表。⑥外部模式禁用项目最终划分。见 [外部训练](docs/external-dataset.md) / [外部微调](docs/external-annotation.md)。
+外部训练选择分别包含 `train/val`（可选 test）的图片/标签**父目录**，或在④/⑦对平铺图片及同名标签生成划分副本后直接训练；外部微调选择**具体子集或平铺目录**。不重排已有数据划分，不解析 YAML 任意分割路径列表。⑥外部模式禁用项目最终划分。见 [外部训练](docs/external-dataset.md) / [外部微调](docs/external-annotation.md)。
+
+④/⑤/⑦可从其他目录选择本地权重，训练和预测子进程接收完整路径；项目根仅决定工作流数据与输出。成功训练后同目录保存 `training_analysis.md`，离线检查验证指标、曲线和实际参数；不自动应用建议。[诊断指南](docs/training-analysis.md)
 
 ## 5. 标签与几何契约
 
@@ -200,7 +203,7 @@ Qt/torch检查分进程，避免本机DLL顺序冲突。`docs/run_legacy_qt_smok
 
 ## 12. 版本与维护
 
-4.1.1 兼容修复本地提交；保留 `v4.1`，`v4.0` 仍指向 `259fa87`，不移动旧标签、不创建 GitHub Release 页面。程序版本、README 徽标、双语文档、CHANGELOG 同步，递增边界不清楚先确认。
+4.2 功能版验证后本地提交；保留 `v4.1`，`v4.0` 仍指向 `259fa87`，不移动旧标签、不创建 GitHub Release 页面。程序版本、README 徽标、双语文档、CHANGELOG 同步，递增边界不清楚先确认。
 
 验证后先本地提交，远程需明确授权；保留无关用户改动、原标签、冻结资料。修改任务入口同时复核互斥/停止/失败输出、类别编号、坐标及备份。
 

@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 4.1.1 — Technical Documentation (English)
+# YOLO Dataset Toolkit 4.2 — Technical Documentation (English)
 
-Application version: **4.1.1**; document date: 2026-12-08. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **4.2**; document date: 2026-12-08. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -82,7 +82,9 @@ flowchart TD
 
 Existing YOLO defaults: epochs=300, imgsz=224, batch=32, patience=50, workers=2. They are not universally optimal. Larger imgsz may help small targets; lower batch for insufficient VRAM. Blank advanced fields do not force framework-default overrides.
 
-External training uses image/label **parent directories** containing train/val (optional test); editing uses a **specific subset or flat directory**. No automatic splitting of flat external data or arbitrary YAML split-path-list resolution. Step ⑥ external mode disables project final splitting. See [External training](docs/external-dataset.md) / [External refinement](docs/external-annotation.md).
+External training accepts image/label **parent directories** containing train/val (optional test), or ④/⑦ can create and select a split copy from flat, paired directories. Existing splits are not reshuffled; arbitrary YAML split-path lists are not resolved. Editing uses a **specific subset or flat directory**. Step ⑥ external mode disables project final splitting. See [External training](docs/external-dataset.md) / [External refinement](docs/external-annotation.md).
+
+④/⑤/⑦ accept trusted weights outside the project and pass resolved paths to the worker. Each successful YOLO run can save `training_analysis.md` alongside metrics, using offline rules to suggest parameter experiments. No suggestions are applied automatically. See the [training analysis guide](docs/training-analysis.md).
 
 ## 5. Annotation and Geometry Contracts
 
@@ -200,7 +202,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 4.1.1 compatibility fix is committed locally. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 4.2 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

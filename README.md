@@ -6,13 +6,13 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-4.1.1-brightgreen)
+![Version](https://img.shields.io/badge/Version-4.2-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
 
-**4.1.1（2026-12-08）**：提供可备份、可重复运行的 [labelImg 1.8.6 兼容脚本](docs/external-annotation.md#labelimg-兼容修复)，修复中文类别及滚轮、画框和空列表闪退。工具箱不会自动修改标注环境；原三工作区及数据保持不变。版本变化见 [更新日志](CHANGELOG.md)。
+**4.2（2026-12-08）**：④/⑦可对平铺的外部标注一键生成划分副本，④/⑤/⑦可选择其他目录的本地权重；YOLO 训练后生成[离线诊断与参数建议](docs/training-analysis.md)。版本变化见 [更新日志](CHANGELOG.md)。
 
-4.1.1 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+4.2 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -20,7 +20,7 @@
 标注可在 YOLO 检测 TXT、YOLO SEG TXT、VOC XML、Labelme JSON 之间转换；矩形不能自动补成真实分割轮廓。
 详细操作及限制见 [标注与训练任务指南](docs/annotation-workflow.md)。
 
-④/⑦也可直接选择「外部已标注数据集」，分别指定图片目录、标签目录和数据集自己的类别文件，无需先走①～③。支持标签放在其他位置；见 [外部数据集使用指南](docs/external-dataset.md)。
+④/⑦也可直接选择「外部已标注数据集」，分别指定图片、标签和类别文件，无需先走①～③。已有划分可直接训练；未划分数据可点「一键划分副本」后直接使用，原数据不变。见 [外部数据集使用指南](docs/external-dataset.md)。
 
 ③/⑥也支持选择外部图片、标签和类别文件，使用 labelImg / Labelme 微调已有框或轮廓。启动前确认保存位置并备份原标签，编辑关闭后自动读取结果；见 [外部标注微调指南](docs/external-annotation.md)。
 
@@ -92,6 +92,7 @@ python yolo_tool.py
 
 > 环境由客户自行准备。启动器先检查 GUI 所需的 PySide6 / Pillow，缺失时给出安装指引。
 > 在③可以选择训练 Python、标注软件及其路径；GUI 环境和训练环境可分别配置。
+> 新装 labelImg 1.8.6 如遇中文类别、滚轮或画框闪退，请先查看 [labelImg 兼容补丁](docs/external-annotation.md#labelimg-兼容修复)。
 > GPU 训练请先按 PyTorch 官网安装匹配显卡/驱动的版本，工具不会自动安装。
 >
 > ⚠️ 当前 GUI 的训练/预测任务禁止隐式下载或安装。预训练权重需提前下载到工具目录，或用「浏览」选择本地文件。
@@ -131,8 +132,8 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 4.1.1 中文技术文档
-├── TECH_DOC.en.md      # 4.1.1 English technical documentation
+├── TECH_DOC.zh-CN.md   # 4.2 中文技术文档
+├── TECH_DOC.en.md      # 4.2 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）

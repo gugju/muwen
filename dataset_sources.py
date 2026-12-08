@@ -15,8 +15,18 @@ def discover(dataset_root):
         classes = next((p for p in preferred if p.is_file()), None)
         if classes is None and len(candidates) == 1:
             classes = candidates[0]
-    return dict(dataset_root=str(root), images_root=str(root / "images"),
-                labels_root=str(root / "labels"), classes_file=str(classes) if classes else "")
+    def find_files(named, extensions):
+        subdir = root / named
+        if not subdir.is_dir() and any(
+            p.is_file() and p.suffix.lower() in extensions and p.name.lower() != "classes.txt"
+            for p in root.iterdir()
+        ):
+            return root
+        return subdir
+
+    return dict(dataset_root=str(root), images_root=str(find_files("images", aio.IMAGE_EXTS)),
+                labels_root=str(find_files("labels", {".txt", ".xml", ".json"})),
+                classes_file=str(classes) if classes else "")
 
 
 def read_class_file(path):
@@ -78,7 +88,7 @@ def read_class_file(path):
         raise aio.AnnotationError(f"无法读取类别文件: {source}: {exc}") from exc
 
 
-def resolve_external(dataset_root, images_root=None, labels_root=None, classes_file=None):
+def _resolve_paths(dataset_root, images_root, labels_root, classes_file):
     source = discover(dataset_root)
     for key, value in (("images_root", images_root), ("labels_root", labels_root), ("classes_file", classes_file)):
         if value:
@@ -87,8 +97,27 @@ def resolve_external(dataset_root, images_root=None, labels_root=None, classes_f
         directory = Path(source[key])
         if not directory.is_dir():
             raise aio.AnnotationError(f"{title}目录不存在: {directory}")
+    return source
+
+
+def resolve_external(dataset_root, images_root=None, labels_root=None, classes_file=None):
+    source = _resolve_paths(dataset_root, images_root, labels_root, classes_file)
+    for key, title in (("images_root", "图片"), ("labels_root", "标签")):
+        directory = Path(source[key])
         for split in ("train", "val"):
             if not (directory / split).is_dir():
                 raise aio.AnnotationError(f"{title}目录需包含 train 和 val 子目录；缺少: {directory / split}")
     source["names"] = read_class_file(source["classes_file"])
+    return source
+
+
+def resolve_flat(dataset_root, images_root=None, labels_root=None, classes_file=None):
+    source = _resolve_paths(dataset_root, images_root, labels_root, classes_file)
+    for key in ("images_root", "labels_root"):
+        directory = Path(source[key])
+        if any((directory / split).is_dir() for split in ("train", "val", "test")):
+            raise aio.AnnotationError("所选目录已有 train/val/test 划分，请直接训练；一键划分仅用于未划分数据。")
+    source["names"] = read_class_file(source["classes_file"])
+    if any("\n" in name or "\r" in name for name in source["names"]):
+        raise aio.AnnotationError("类别名不能包含换行，无法生成一行一个类别的 classes.txt。")
     return source

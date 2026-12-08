@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v4.1.1 (2026-12-08) — labelImg 1.8.6 部署兼容修复
+版本: v4.2 (2026-12-08) — 外部数据划分、跨目录权重与训练诊断
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -13,7 +13,9 @@ YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 旧版 tkinter 界面保留在 yolo_tool_tk.py 备查。
 """
 
+import csv
 import html
+import io
 import json
 import os
 from pathlib import Path
@@ -30,7 +32,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLayout, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+    QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
 
 import qt_charts
 import qt_theme
@@ -40,15 +42,17 @@ import annotation_tools
 import dataset_sources
 import editor_sources
 import environment_dialog
+import external_split
 import live_page
 import classic_page
 import task_jobs
 import tool_core as core
+import training_analysis
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v4.1.1"
+APP_VERSION = "v4.2"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -131,7 +135,7 @@ DEFAULT_CONFIG = {
              "adv": {"lr0": "", "lrf": "", "weight_decay": "", "mosaic": "",
                      "fliplr": "", "degrees": "", "cos_lr": True,
                      "device": "", "seed": ""}},
-    "tab5": {"conf": 0.25},
+    "tab5": {"conf": 0.25, "weight_path": ""},
     "tab6": {"annotation_source": "project", "external_annotation": {},
              "r_train": 0.7, "r_val": 0.2, "empty_bg": False,
              "empty_warn_ratio": 0.3},
@@ -928,7 +932,8 @@ class App(QMainWindow):
                 "cache_ram": bool(v["cache"].isChecked()),
                 "adv_show": bool(v["adv_show"].isChecked()),
                 "adv": adv})
-        c["tab5"].update({"conf": float(self.sp_conf.value())})
+        c["tab5"].update({"conf": float(self.sp_conf.value()),
+                          "weight_path": self.cb_weights.currentText().strip()})
         ewr = min(0.95, max(0.05, float(self.sp_empty_warn.value())))
         c["tab6"].update({"r_train": float(self.sp_rtrain.value()),
                           "r_val": float(self.sp_rval.value()),
@@ -998,6 +1003,7 @@ class App(QMainWindow):
             v["adv_show"].setChecked(bool(t.get("adv_show", False)))
             self._toggle_adv(key, v["adv_show"].isChecked())
         self.sp_conf.setValue(float(c["tab5"]["conf"]))
+        self.cb_weights.setEditText(str(c["tab5"].get("weight_path") or ""))
         t6 = c["tab6"]
         self.sp_rtrain.setValue(float(t6["r_train"]))
         self.sp_rval.setValue(float(t6["r_val"]))
@@ -1550,19 +1556,27 @@ class App(QMainWindow):
         lay.addStretch(1)
         self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[2])
 
+    @staticmethod
+    def _parse_custom_models(text):
+        return [path.strip() for path in next(csv.reader([text], skipinitialspace=True))
+                if path.strip()]
+
+    @staticmethod
+    def _format_custom_models(paths):
+        line = io.StringIO()
+        csv.writer(line).writerow(paths)
+        return line.getvalue().rstrip("\r\n")
+
     def _browse_custom_models(self, ed):
-        """浏览选择本地模型权重文件，追加到自定义输入框（逗号分隔、自动去重）"""
+        """保留完整绝对路径，路径中含逗号时自动加引号。"""
         paths, _ = QFileDialog.getOpenFileNames(
             self, "选择模型权重文件", "",
             "PyTorch 权重 (*.pt);;模型结构 (*.yaml);;所有文件 (*.*)")
         if not paths:
             return
-        cur = [x.strip() for x in ed.text().split(",") if x.strip()]
-        for p in paths:
-            p = os.path.normpath(p)
-            if p not in cur:
-                cur.append(p)
-        ed.setText(", ".join(cur))
+        cur = self._parse_custom_models(ed.text())
+        cur.extend(str(Path(p).resolve()) for p in paths)
+        ed.setText(self._format_custom_models(dict.fromkeys(cur)))
 
     def _resolve_labelimg(self):
         return self._resolve_editor("labelimg")
@@ -1965,8 +1979,8 @@ class App(QMainWindow):
         source_paths = {}
         for row, (field, label, placeholder) in enumerate((
                 ("dataset_root", "数据集根目录:", "例如 D:/medical-pills"),
-                ("images_root", "图片目录:", "选择包含 train、val 的图片父目录"),
-                ("labels_root", "标签目录:", "可与图片放在不同位置；选择包含 train、val 的父目录"),
+                ("images_root", "图片目录:", "平铺图片目录，或包含 train、val 的父目录"),
+                ("labels_root", "标签目录:", "同名标签目录，可与图片放在不同位置"),
                 ("classes_file", "类别文件:", "数据集自己的 .yaml / .yml / classes.txt"))):
             external_grid.addWidget(QLabel(label), row, 0)
             edit = QLineEdit()
@@ -1979,11 +1993,15 @@ class App(QMainWindow):
         actions = QHBoxLayout()
         actions.addWidget(make_btn(external_frame, "按根目录自动识别", on_click=lambda: self._discover_training_source(key)))
         actions.addWidget(make_btn(external_frame, "检查配对与类别", on_click=lambda: self._check_training_source(key)))
+        split_button = make_btn(external_frame, "一键划分副本…", on_click=lambda: self._start_external_split(key))
+        actions.addWidget(split_button)
+        self.start_buttons.append(split_button)
         actions.addStretch(1)
         external_grid.addLayout(actions, 4, 0, 1, 3)
         source_status = mk_label(external_frame,
-            "图片、标签目录均需包含 train / val（可选 test）。按同名文件配对；类别文件须与标签编号对应。\n"
-            "仅读取 YAML 的 names；不执行下载，也不自动重新划分数据。", "muted", word_wrap=True)
+            "已有 train / val 可直接训练；未划分的同名图片与标签可一键另存副本。"
+            "仅读取 YAML 的类别表，不改原数据。", "muted", word_wrap=True)
+        source_status.setTextFormat(Qt.PlainText)
         external_grid.addWidget(source_status, 5, 0, 1, 3)
         source_layout.addWidget(external_frame)
         external_frame.hide()
@@ -2014,16 +2032,14 @@ class App(QMainWindow):
         gl.addLayout(row0)
 
         row_custom = QHBoxLayout()
-        lb = QLabel("自定义:")
+        lb = QLabel("本地模型:")
         lb.setFixedWidth(110)
         row_custom.addWidget(lb)
         var_custom = QLineEdit()
-        var_custom.setMinimumWidth(260)
-        row_custom.addWidget(var_custom)
-        btn_bm = make_btn(lf, "浏览…", on_click=lambda: self._browse_custom_models(var_custom))
+        var_custom.setPlaceholderText("可直接选择其他文件夹或磁盘上的可信权重")
+        row_custom.addWidget(var_custom, 1)
+        btn_bm = make_btn(lf, "添加权重…", on_click=lambda: self._browse_custom_models(var_custom))
         row_custom.addWidget(btn_bm)
-        row_custom.addWidget(QLabel("(逗号分隔，可填本地路径,如 D:/xx/best.pt)"))
-        row_custom.addStretch(1)
         gl.addLayout(row_custom)
 
         grid = QGridLayout()
@@ -2133,6 +2149,7 @@ class App(QMainWindow):
         bf.addWidget(btn_stop)
         self.stop_buttons[key] = btn_stop
         bf.addStretch(1)
+        bf.addWidget(make_btn(f, "分析训练结果…", on_click=self._view_training_analysis))
         btn_open = make_btn(f, "打开结果文件夹", on_click=self.open_result_dir)
         bf.addWidget(btn_open)
         lay.addLayout(bf)
@@ -2140,7 +2157,7 @@ class App(QMainWindow):
 
         self._train_vars[key] = {
             "data_source": data_source, "source_paths": source_paths,
-            "external_frame": external_frame, "source_status": source_status,
+            "external_frame": external_frame, "source_status": source_status, "split_button": split_button,
             "task": var_task, "task_hint": task_hint,
             "task_models": {}, "last_task": None,
             "model_cbs": model_cbs, "custom": var_custom,
@@ -2163,8 +2180,8 @@ class App(QMainWindow):
 
     def _invalidate_training_source(self, key):
         self._train_vars[key]["source_status"].setText(
-            "图片、标签目录均需包含 train / val（可选 test），按同名文件配对。\n"
-            "路径或任务已变更，请重新检查配对与类别。YAML 仅用于读取 names，不执行下载。")
+            "已有 train / val 可直接检查配对；平铺的同名图片和标签请先选「一键划分副本」。"
+            "YAML 仅用于读取类别，不执行下载。")
         self.refresh_yaml_labels()
 
     def _browse_training_source(self, key, field):
@@ -2194,11 +2211,138 @@ class App(QMainWindow):
         for field, edit in paths.items():
             edit.setText(source[field])
 
-    def _external_training_source(self, key):
+    def _external_training_paths(self, key):
         paths = {k: edit.text().strip() for k, edit in self._train_vars[key]["source_paths"].items()}
         if not all(paths.values()):
             raise annotation_io.AnnotationError("请完整选择数据集根目录、图片目录、标签目录和类别文件；可先按根目录自动识别。")
-        return dataset_sources.resolve_external(**paths)
+        return paths
+
+    def _external_training_source(self, key):
+        return dataset_sources.resolve_external(**self._external_training_paths(key))
+
+    def _ask_external_split(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("划分外部数据副本")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(mk_label(dialog, "把平铺的图片和同名标签复制到项目的 external_splits。"
+                                       "原文件和已有划分不会改动。", "muted", word_wrap=True))
+        grid = QGridLayout()
+        fields = {}
+        for row, (name, label, value, hi, suffix) in enumerate((
+                ("train", "训练 train", 70, 99, "%"), ("val", "验证 val", 20, 99, "%"),
+                ("seed", "随机种子", 0, 2_147_483_647, ""))):
+            spin = QSpinBox()
+            spin.setRange(1 if suffix else 0, hi)
+            spin.setValue(value)
+            spin.setSuffix(suffix)
+            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(spin, row, 1)
+            fields[name] = spin
+        test = QLabel()
+        grid.addWidget(QLabel("测试 test"), 3, 0)
+        grid.addWidget(test, 3, 1)
+        layout.addLayout(grid)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(make_btn(dialog, "取消", on_click=dialog.reject))
+        split = make_btn(dialog, "划分并使用", "primary", dialog.accept)
+        buttons.addWidget(split)
+        layout.addLayout(buttons)
+
+        def refresh():
+            remainder = 100 - fields["train"].value() - fields["val"].value()
+            test.setText(f"{remainder}%" if remainder >= 0 else "训练与验证合计不能超过 100%")
+            split.setEnabled(remainder >= 0)
+
+        fields["train"].valueChanged.connect(refresh)
+        fields["val"].valueChanged.connect(refresh)
+        refresh()
+        dialog.resize(450, dialog.sizeHint().height())
+        if dialog.exec() == QDialog.Accepted:
+            return {name: spin.value() for name, spin in fields.items()}
+        return None
+
+    def _start_external_split(self, key):
+        if self._light_busy or self.runner.is_running:
+            return
+        root = self.require_root()
+        if root is None:
+            return
+        try:
+            paths = self._external_training_paths(key)
+        except annotation_io.AnnotationError as exc:
+            msg_error(self, "请选择外部数据", str(exc))
+            return
+        options = self._ask_external_split()
+        if options is None:
+            return
+        v = self._train_vars[key]
+        self._light_busy = True
+        self.set_busy(True)
+        v["data_source"].setEnabled(False)
+        v["external_frame"].setEnabled(False)
+        self.status_label.setText("正在检查划分数据…")
+
+        def enable_source():
+            v["data_source"].setEnabled(True)
+            v["external_frame"].setEnabled(True)
+
+        def fail(error):
+            enable_source()
+            self.log(str(error), error=True)
+            self._finish_light(2, "外部数据划分")
+            msg_error(self, "划分未完成", str(error))
+
+        def finished(plan, output):
+            enable_source()
+            try:
+                counts = " / ".join(f"{name} {count} 张" for name, count in plan.counts.items())
+                notes = [f"{split} 未覆盖 {len(names)} 个类别"
+                         for split, names in plan.absent_classes.items() if names]
+                self.log(f"划分副本: {output} · {counts}；缺标签跳过 {len(plan.missing)} 张")
+                if self.p_root() == root:
+                    source = {"dataset_root": output, "images_root": output / "images",
+                              "labels_root": output / "labels", "classes_file": output / "classes.txt"}
+                    for field, edit in v["source_paths"].items():
+                        edit.setText(str(source[field]))
+                    v["source_status"].setText(
+                        f"已选用划分副本：{counts}；缺标签跳过 {len(plan.missing)} 张。"
+                        + (f"\n{'；'.join(notes)}，详见 split_report.json。" if notes else ""))
+                    self.save_config_from_widgets()
+                else:
+                    self.log("项目已切换，未替换当前训练数据来源；可手动选择上面的划分副本。")
+            finally:
+                self._finish_light(0, "外部数据划分")
+
+        def checked(plan):
+            if plan.missing and not msg_yesno(
+                    self, "缺少同名标签",
+                    f"有 {len(plan.missing)} 张图片缺少同名标签，将跳过；不会自动当作背景。"
+                    f"\n仍将复制 {sum(plan.counts.values())} 个有效配对。继续划分？"):
+                enable_source()
+                self._light_busy = False
+                self.set_busy(False)
+                self.status_label.setText("空闲")
+                self.log("已取消划分，未复制数据。")
+                return
+            self.status_label.setText("正在复制划分数据…")
+
+            def copy():
+                try:
+                    output = external_split.write_split(plan, root)
+                    self._call_ui(finished, plan, output)
+                except Exception as exc:
+                    self._call_ui(fail, exc)
+
+            threading.Thread(target=copy, daemon=True).start()
+
+        def check():
+            try:
+                self._call_ui(checked, external_split.plan_split(**paths, **options))
+            except Exception as exc:
+                self._call_ui(fail, exc)
+
+        threading.Thread(target=check, daemon=True).start()
 
     def _check_training_source(self, key):
         self._invalidate_training_source(key)
@@ -2234,7 +2378,7 @@ class App(QMainWindow):
         for model, ck in v["model_cbs"]:
             ck.setText(model.replace(".pt", ""))
             ck.setChecked(model in saved)
-        v["custom"].setText(",".join(model for model in saved if model not in presets))
+        v["custom"].setText(self._format_custom_models(model for model in saved if model not in presets))
         v["last_task"] = task
         v["task_hint"].setText(
             "SEG：使用真实多边形和 -seg 模型；检测框不能自动变成真实轮廓。"
@@ -2284,8 +2428,7 @@ class App(QMainWindow):
     def _collect_models(self, v):
         """收集勾选的预设模型 + 自定义输入，去重保序"""
         models = [m for m, ck in v["model_cbs"] if ck.isChecked()]
-        for x in v["custom"].text().split(","):
-            x = x.strip()
+        for x in self._parse_custom_models(v["custom"].text()):
             if x and x not in models:
                 models.append(x)
         return models
@@ -2428,13 +2571,15 @@ class App(QMainWindow):
             msg_error(self, "错误", "请至少勾选一个模型，或在自定义栏填写模型名")
             return
         try:
+            resolved_models = {}
             for model in models:
-                task_jobs.local_model_path(model)
-                filename = os.path.basename(model).lower()
+                path = task_jobs.local_model_path(model)
+                filename = model.lower()  # 只按名称识别内置预设；自定义模型验证实际任务。
                 if filename in PRESET_MODELS + PRESET_SEG_MODELS:
                     expected = "segment" if "-seg" in filename else "detect"
                     if expected != task:
                         raise core.JobError("模型与训练任务不匹配，请使用对应的检测 / -seg 模型")
+                resolved_models.setdefault(os.path.normcase(path), (model, path))
         except core.JobError as exc:
             annotation_dialogs.show_environment_help(
                 self, "training", str(exc), self.ed_python.text().strip())
@@ -2445,6 +2590,7 @@ class App(QMainWindow):
                                     "数值类请填数字（如 0.01），留空则使用默认值")
             return
         self.save_config_from_widgets()
+        models = [model for model, _ in resolved_models.values()]
         # 多模型对比批次记录
         self._train_batch = [{"model": m, "task": task, "save_dir": "", "elapsed": 0.0,
                               "ok": False} for m in models]
@@ -2457,11 +2603,11 @@ class App(QMainWindow):
             self.log(f"  图片: {source['images_root']} · 标签: {source['labels_root']}")
             self.log(f"  类别文件: {classes_txt} · 输出项目: {root}")
         adv_args = self._adv_cmd_args(adv)
-        for i, model in enumerate(models, 1):
+        for i, (model, model_path) in enumerate(resolved_models.values(), 1):
             cmd = [self.cfg["python_exe"],
                    os.path.join(APP_DIR, "task_jobs.py"),
                    "--job", "train",
-                   "--task", task, "--dataset_root", ds_root, "--model", model,
+                   "--task", task, "--dataset_root", ds_root, "--model", model_path,
                    "--project_root", root,
                    "--epochs", str(v["epochs"].value()),
                    "--imgsz", str(v["imgsz"].value()),
@@ -2583,6 +2729,7 @@ class App(QMainWindow):
                 except (TypeError, ValueError):
                     self.log(f"{m:<16}  (指标读取异常)")
             if r.get("save_dir"):
+                self._last_training_run = r["save_dir"]
                 best = os.path.join(r["save_dir"], "weights", "best.pt")
                 if os.path.isfile(best):
                     self.log(f"  └ best.pt: {best}")
@@ -2593,6 +2740,42 @@ class App(QMainWindow):
         self.log("提示: 结果目录已保存各模型 best.pt 与曲线，可点『打开结果文件夹』查看")
         if any_ok:
             QTimer.singleShot(200, lambda rs=rows: self._show_compare_window(rs))
+
+    def _view_training_analysis(self):
+        root = self.p_root()
+        initial = getattr(self, "_last_training_run", "") or (os.path.join(root, "result") if root else "")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择 YOLO 训练结果 results.csv", initial, "训练记录 (results.csv)")
+        if not path:
+            return
+        csv_path = Path(path)
+        if csv_path.name.lower() != "results.csv":
+            msg_error(self, "请选择 results.csv", "选择单个 YOLO 训练目录中的 results.csv，不是多模型对比汇总。")
+            return
+        try:
+            report = training_analysis.analyze_run(csv_path.parent)
+        except (OSError, training_analysis.AnalysisError) as exc:
+            msg_error(self, "无法分析训练记录", str(exc))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("训练诊断 · 参数建议")
+        layout = QVBoxLayout(dialog)
+        location = mk_label(dialog, f"来源：{csv_path.parent.name} / results.csv", "muted", word_wrap=True)
+        location.setTextFormat(Qt.PlainText)
+        location.setToolTip(str(csv_path))
+        layout.addWidget(location)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(False)
+        browser.setOpenLinks(False)
+        browser.setMarkdown(report)
+        layout.addWidget(browser, 1)
+        buttons = QHBoxLayout()
+        buttons.addWidget(make_btn(dialog, "复制报告", on_click=lambda: QApplication.clipboard().setText(report)))
+        buttons.addStretch(1)
+        buttons.addWidget(make_btn(dialog, "关闭", on_click=dialog.accept))
+        layout.addLayout(buttons)
+        dialog.resize(680, 540)
+        dialog.exec()
 
     def open_result_dir(self):
         root = self.require_root()
@@ -2614,18 +2797,19 @@ class App(QMainWindow):
         gl = QVBoxLayout(lf)
 
         row1 = QHBoxLayout()
-        lb = QLabel("权重 best.pt:")
+        lb = QLabel("本地权重:")
         lb.setFixedWidth(110)
         row1.addWidget(lb)
         self.cb_weights = QComboBox()
         self.cb_weights.setEditable(True)
         self.cb_weights.setInsertPolicy(QComboBox.NoInsert)
         self.cb_weights.setMinimumWidth(300)
+        self.cb_weights.lineEdit().setPlaceholderText("可选项目内或其他目录的 .pt 权重")
         row1.addWidget(self.cb_weights, 1)
-        row1.addWidget(make_btn(lf, "刷新", on_click=self.refresh_best_pt))
+        row1.addWidget(make_btn(lf, "搜索项目", on_click=self.refresh_best_pt))
         row1.addWidget(make_btn(
-            lf, "浏览…",
-            lambda: self._browse_file(self.cb_weights.lineEdit())))
+            lf, "选择权重…",
+            on_click=lambda: self._browse_file(self.cb_weights.lineEdit())))
         gl.addLayout(row1)
 
         row2 = QHBoxLayout()
@@ -2676,16 +2860,20 @@ class App(QMainWindow):
         if not root or not os.path.isdir(root):
             msg_error(self, "提示", "请先填写正确的项目根目录")
             return
+        selected = self.cb_weights.currentText().strip()
         pts = core.collect_best_pt(root)
         self.cb_weights.blockSignals(True)
         self.cb_weights.clear()
         self.cb_weights.addItems(pts)
+        if selected and selected not in pts:
+            self.cb_weights.setCurrentIndex(-1)
+            self.cb_weights.setEditText(selected)
+        elif selected:
+            self.cb_weights.setCurrentIndex(pts.index(selected))
         if pts:
-            self.cb_weights.setCurrentText(pts[0])
-            self.log(f"发现 {len(pts)} 个 best.pt，最新: {pts[0]}")
+            self.log(f"发现 {len(pts)} 个 best.pt；保留已选权重。")
         else:
-            self.cb_weights.setCurrentText("")
-            self.log("[注意] 项目根下没有发现 best.pt，请用浏览…手动选权重文件")
+            self.log("[注意] 项目根下没有发现 best.pt，可直接选择任意本地权重。")
         self.cb_weights.blockSignals(False)
 
     def open_predict_dir(self):
@@ -2710,7 +2898,7 @@ class App(QMainWindow):
             self, "选择权重文件", ed.text() if isinstance(ed, QLineEdit) else "",
             "PyTorch权重 (*.pt);;所有文件 (*.*)")
         if p and isinstance(ed, QLineEdit):
-            ed.setText(os.path.normpath(p))
+            ed.setText(str(Path(p).resolve()))
 
     def on_predict(self):
         if self._light_busy or self.runner.is_running:
@@ -2721,9 +2909,13 @@ class App(QMainWindow):
         if not self.validate_python_exe():
             return
         weights = self.cb_weights.currentText().strip()
-        if not weights or not os.path.isfile(weights):
-            msg_error(self, "错误", f"权重文件不存在:\n{weights}\n\n"
-                                    "点【刷新】自动搜索或【浏览…】手动选")
+        if not weights:
+            msg_error(self, "请选择权重", "点「选择权重」浏览任意目录的 .pt，或点「搜索项目」查找 best.pt。")
+            return
+        try:
+            weights = task_jobs.local_model_path(weights)
+        except core.JobError as exc:
+            msg_error(self, "权重文件不可用", str(exc))
             return
         source = os.path.join(root, "images_all")
         if not core.list_images(source):
@@ -3064,7 +3256,7 @@ class App(QMainWindow):
             self._last_save_dir = save_dir
             # 记录到多模型对比批次中的当前模型
             if self._train_batch and self.runner.desc.startswith("训练 "):
-                model = self.runner.desc.split(" (")[0][len("训练 "):].strip()
+                model = self.runner.desc.rsplit(" (", 1)[0][len("训练 "):].strip()
                 for item in self._train_batch:
                     if item["model"] == model and not item["save_dir"]:
                         item["save_dir"] = save_dir
@@ -3081,7 +3273,7 @@ class App(QMainWindow):
                 if "/" in head:
                     a, _, b = head.partition("/")
                     if a.isdigit() and b.isdigit() and int(b) > 0 and int(a) >= 0:
-                        model = self.runner.desc.split(" (")[0][len("训练 "):].strip()
+                        model = self.runner.desc.rsplit(" (", 1)[0][len("训练 "):].strip()
                         self._set_progress(
                             "epoch", int(a), int(b),
                             f"训练 {model} · epoch {a}/{b}")
@@ -3090,7 +3282,7 @@ class App(QMainWindow):
     def _on_job_exit(self, code):
         # —— 训练队列批次：记录完成情况，队列没空则继续（保持 busy）——
         if self._train_batch and self.runner.desc.startswith("训练 "):
-            model = self.runner.desc.split(" (")[0][len("训练 "):].strip()
+            model = self.runner.desc.rsplit(" (", 1)[0][len("训练 "):].strip()
             for item in self._train_batch:
                 if item["model"] == model and not item["ok"]:
                     item["ok"] = (code == 0)
