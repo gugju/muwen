@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 4.1 — Technical Documentation (English)
+# YOLO Dataset Toolkit 4.1.1 — Technical Documentation (English)
 
-Application version: **4.1**; document date: 2026-11-22; code baseline: local `v4.1`; historical `v4.0` / `259fa87` remains unchanged.
+Application version: **4.1.1**; document date: 2026-12-08. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -31,6 +31,8 @@ python yolo_tool.py
 ```
 
 GUI Python needs PySide6/Pillow; YOLO compute Python must actually import torch/ultralytics; SVM needs OpenCV/NumPy/Pillow. GUI and compute interpreters may differ. Separate labelImg/Labelme environments are recommended.
+
+For labelImg 1.8.6, `patch_labelimg_local.py` addresses Chinese YOLO class lists and PyQt5 crashes. Run the script with the labelImg environment's Python. The default is a read-only check; explicit `--apply` validates source anchors, backs up files and patches them. The toolkit never runs it automatically. See the [external annotation guide](docs/external-annotation.md#labelimg-兼容修复).
 
 Double-click `启动工具.bat` to invoke `launch_tool.ps1` for checking and launching. Step ③/model applications configure compute environments. Environment discovery is bounded; paths are saved only after applying the selection. Deep custom locations may need manual addition.
 
@@ -198,7 +200,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-Verified 4.1 code receives a local commit/`v4.1` tag; `v4.0` remains at `259fa87`. No old tag is moved and no GitHub Release page is created. Keep application version/README badge/bilingual docs/CHANGELOG synchronized; clarify ambiguous increments first.
+The 4.1.1 compatibility fix is committed locally. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

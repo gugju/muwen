@@ -1,6 +1,6 @@
-# YOLO 数据集工具箱 4.1 — 技术文档（中文）
+# YOLO 数据集工具箱 4.1.1 — 技术文档（中文）
 
-软件版本：**4.1**；文档日期：2026-11-22；代码基线：本地 `v4.1`；历史 `v4.0` / `259fa87` 保持不变。
+软件版本：**4.1.1**；文档日期：2026-12-08；保留历史 `v4.1` 和 `v4.0` 标签。
 
 面向部署、维护与二次开发。本文以当前 Qt 实现为准，不将旧 tkinter 描述视为现行架构。[English](TECH_DOC.en.md) · [使用说明](README.md) · [更新日志](CHANGELOG.md)。
 
@@ -31,6 +31,8 @@ python yolo_tool.py
 ```
 
 GUI 需 PySide6/Pillow；YOLO 计算解释器需实际加载 torch/ultralytics；SVM 需 OpenCV/NumPy/Pillow。GUI 与计算 Python 可分开；labelImg/Labelme 建议各用独立环境。
+
+labelImg 1.8.6 的中文 YOLO 类别表和 PyQt5 崩溃用 `patch_labelimg_local.py` 处理。使用标注环境的 Python；默认只检查，显式 `--apply` 才核验点位、备份并调整安装文件。工具箱不自动运行脚本。见[外部标注指南](docs/external-annotation.md#labelimg-兼容修复)。
 
 双击 `启动工具.bat` 调用 `launch_tool.ps1` 检查并启动 GUI。③/模型应用可设置计算环境；体检有界扫描，点击“应用所选路径”才保存，任意深层目录可能需手工补充。
 
@@ -198,7 +200,7 @@ Qt/torch检查分进程，避免本机DLL顺序冲突。`docs/run_legacy_qt_smok
 
 ## 12. 版本与维护
 
-当前4.1按通过验证的代码生成本地提交/`v4.1`标签；`v4.0`仍指向 `259fa87`，不移动旧标签、不创建GitHub Release页面。程序版本、README徽标、双语文档、CHANGELOG同步，递增边界不清楚先确认。
+4.1.1 兼容修复本地提交；保留 `v4.1`，`v4.0` 仍指向 `259fa87`，不移动旧标签、不创建 GitHub Release 页面。程序版本、README 徽标、双语文档、CHANGELOG 同步，递增边界不清楚先确认。
 
 验证后先本地提交，远程需明确授权；保留无关用户改动、原标签、冻结资料。修改任务入口同时复核互斥/停止/失败输出、类别编号、坐标及备份。
 
