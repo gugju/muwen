@@ -6,9 +6,15 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-4.3-brightgreen)
+![Version](https://img.shields.io/badge/Version-4.4-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
+
+**4.4（2026-12-27）** 在顶部选择「训练历史」，按项目查看④/⑦各模型的训练参数、耗时、末轮 mAP 和结果目录。选中成功记录后，可打开诊断，或点「用于⑤预测」带入 best.pt。切换项目和选权重不会启动预测。
+
+每个项目最多展示最近 200 条记录。应用从本版起记录经界面提交的 YOLO 训练，旧结果仍可在④/⑦点「分析训练结果…」选择 results.csv。若程序异常中断或另一窗口仍在训练，原记录显示「其他会话 · 待核实」。退出时选择停止，会一并取消排队模型。
+
+项目目录和历史记录保存在 config.json 旁的 projects.sqlite3，包含本机文件路径。备份时请关闭软件后同时复制这两个文件，数据集、权重和结果目录需要另行备份。数据库不可用时日志会提示，仍可训练。
 
 **4.3（2026-12-27）** 训练页使用单排步骤导航，④/⑦操作固定在底部。右下角可展开日志，发生错误时自动展开。项目统计在后台刷新，③显示训练集和验证集的标注配对进度。若在资源管理器中更换文件，点击「刷新状态」。
 
@@ -16,7 +22,7 @@
 
 **4.2（2026-12-08）**：④/⑦可对平铺的外部标注一键生成划分副本，④/⑤/⑦可选择其他目录的本地权重；YOLO 训练后生成[离线诊断与参数建议](docs/training-analysis.md)。版本变化见 [更新日志](CHANGELOG.md)。
 
-4.3 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+4.4 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -117,6 +123,11 @@ python yolo_tool.py
 
 ```
 ├── yolo_tool.py        # GUI 主程序（PySide6/Qt，7页签）
+├── app_config.py       # JSON 设置与旧配置迁移
+├── task_manager.py     # 工作区互斥、停止入口与子进程队列
+├── training_batch.py   # 训练参数快照、批次状态、指标与 CSV
+├── project_store.py    # SQLite 项目和训练历史
+├── history_dialog.py   # 历史查询、诊断与权重复用
 ├── workflow_status.py  # 后台扫描项目、统计图片与标注配对进度
 ├── tool_core.py        # 核心逻辑层（抽帧/划分/训练/预测，可独立命令行使用）
 ├── annotation_io.py    # 检测/SEG标注转换、校验、训练副本
@@ -137,8 +148,8 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 4.3 中文技术文档
-├── TECH_DOC.en.md      # 4.3 English technical documentation
+├── TECH_DOC.zh-CN.md   # 4.4 中文技术文档
+├── TECH_DOC.en.md      # 4.4 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）

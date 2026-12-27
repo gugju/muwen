@@ -139,7 +139,7 @@ class ConversionDialog(QDialog):
                                             self.target.currentData() + "_" + time.strftime("%Y%m%d-%H%M%S")))
 
     def convert(self):
-        if self._busy or self.app.runner.is_running or getattr(self.app, "_light_busy", False):
+        if self._busy or self.app.tasks.busy:
             return
         if any(not edit.text().strip() for edit in (self.images, self.labels, self.output)):
             QMessageBox.warning(self, "目录未填写", "请填写图片、源标注和新输出目录")
@@ -160,8 +160,7 @@ class ConversionDialog(QDialog):
         self.classes.setEnabled(False)
         self.start.setEnabled(False)
         self.progress.setRange(0, 0)
-        self.app._light_busy = True
-        self.app.set_busy(True)
+        self.app.tasks.begin("conversion")
         self.app.status_label.setText("正在转换标注…")
 
         def work():
@@ -177,8 +176,7 @@ class ConversionDialog(QDialog):
         self._busy = False
         self.input_group.setEnabled(True)
         self.classes.setEnabled(True)
-        self.app._light_busy = False
-        self.app.set_busy(False)
+        self.app.tasks.finish("conversion")
         self.app.status_label.setText("空闲")
         self.start.setEnabled(True)
         self.progress.setRange(0, 100)

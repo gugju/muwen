@@ -1,6 +1,6 @@
-# YOLO 数据集工具箱 4.3 — 技术文档（中文）
+# YOLO 数据集工具箱 4.4 — 技术文档（中文）
 
-软件版本：**4.3**；文档日期：2026-12-27；保留历史 `v4.1` 和 `v4.0` 标签。
+软件版本：**4.4**；文档日期：2026-12-27；保留历史 `v4.1` 和 `v4.0` 标签。
 
 面向部署、维护与二次开发。本文以当前 Qt 实现为准，不将旧 tkinter 描述视为现行架构。[English](TECH_DOC.en.md) · [使用说明](README.md) · [更新日志](CHANGELOG.md)。
 
@@ -57,7 +57,11 @@ flowchart TD
 | 模块 | 职责 |
 |---|---|
 | `workflow_status.py` | 只读扫描项目文件，按 train/val 各自的同名标注统计配对，结果经主线程队列更新 |
-| `yolo_tool.py` | 主窗口、三工作区、配置、任务互斥、JobRunner |
+| `yolo_tool.py` | 主窗口、三工作区和界面状态 |
+| `app_config.py` | JSON 配置读写和旧版迁移 |
+| `task_manager.py` | TaskManager 管理互斥和停止入口，JobRunner 串行派发子进程 |
+| `training_batch.py` | 参数快照、按队列顺序匹配输出、末轮指标和 CSV |
+| `project_store.py` / `history_dialog.py` | SQLite 项目与训练记录、历史选择及结果复用 |
 | `tool_core.py` / `task_jobs.py` | 原抽帧/抽样/配对/划分；新检测/SEG入口及离线保护 |
 | `annotation_io.py` | 标签校验、格式转换、统一几何、训练副本 |
 | `dataset_sources.py` / `editor_sources.py` | 外部训练解析；外部编辑快照、准备与同步 |
@@ -71,6 +75,14 @@ flowchart TD
 | `qt_theme.py` / `qt_charts.py` | 五主题、图标、检测/SEG训练指标对比 |
 
 `realtime_panel.py`、`realtime_job.py`、`realtime_core.py` 是未接入当前 GUI 的早期实现，其规则/存储结构不代表现行实时检测。`yolo_tool_tk.py` 和旧 `ui_*` 是历史留档。
+
+### 本地训练历史与生命周期
+
+每个窗口通过 TaskManager 管理一个前台任务。训练模型按提交顺序执行，启动失败或非零退出后继续下一项。主动停止将当前记录标为 stopped，其余排队项同一事务写为 cancelled。关闭窗口会等待退出码和写库。项目文件扫描独立运行。
+
+`config.json` 旁的 `projects.sqlite3` 使用 SQLite user_version 1，按规范化绝对路径区分项目。每次提交生成批次编号，每个模型独立记录编号、阶段、数据集路径、提交参数、时间、状态、错误、退出码、输出和末轮指标。检测使用 B，分割使用 M。项目切换不影响批次归属。数据库损坏、被锁或版本过高时提示并继续任务。历史仅保留路径和元数据，请单独备份原文件。
+
+「训练历史」显示所选项目最近 200 条记录。其他会话未收尾的记录显示待核实，避免覆盖并行窗口状态。旧训练不自动导入。权重复用仅填写⑤，用户确认后才运行。
 
 ## 4. 七步流程与数据来源
 
@@ -142,7 +154,7 @@ flowchart TD
 
 | 路径 | 协议 | 生命周期 |
 |---|---|---|
-| JobRunner / task_jobs | CLI参数，UTF-8日志；`SAVE_DIR:` / `JOB_ERROR:`；读线程队列＋约100ms QTimer | EOF不等于退出，等真实退出码；停止清队列，terminate后等3秒再kill，Windows清理所持进程树 |
+| JobRunner / task_jobs | UTF-8 日志、`SAVE_DIR:` 和 `JOB_ERROR:`，每轮最多取 200 项，空闲轮询间隔约 50 ms | 读线程等待真实退出码，停止清空排队项，Windows 优先终止所持进程树 |
 | live_worker / HighGUI | 首行stdin JSON；stdout `YOLO_LIVE:` JSON，type区分消息；后续stdin `stop` | 优先正常停止，5秒后可kill所持进程；实时/图片加载90秒、处理无消息60秒请求停止 |
 | classic_worker | 首行stdin JSON；stdout `CV_ML:` JSON；action为inspect/train/predict/preprocess；后续stop | 每2秒heartbeat；90秒无活动请求停止，5秒后可kill；区分结束/错误/停止 |
 
@@ -196,6 +208,9 @@ OpenCV两入口：模型应用的**内存试验不保存**；传统工作区**VO
 
 ```powershell
 python -m unittest discover -s tests -q
+python tests/qt_training_workflow_checks.py -q
+python tests/qt_task_manager_checks.py -q
+python docs/smoke_training_history.py
 python tests/qt_live_page_checks.py -q
 python tests/qt_classic_page_checks.py -q
 python docs/smoke_classic_ml.py
@@ -208,7 +223,7 @@ Qt/torch检查分进程，避免本机DLL顺序冲突。`docs/run_legacy_qt_smok
 
 ## 12. 版本与维护
 
-4.3 功能版验证后本地提交；保留 `v4.1`，`v4.0` 仍指向 `259fa87`，不移动旧标签、不创建 GitHub Release 页面。程序版本、README 徽标、双语文档、CHANGELOG 同步，递增边界不清楚先确认。
+4.4 功能版验证后本地提交；保留 `v4.1`，`v4.0` 仍指向 `259fa87`，不移动旧标签、不创建 GitHub Release 页面。程序版本、README 徽标、双语文档、CHANGELOG 同步，递增边界不清楚先确认。
 
 验证后先本地提交，远程需明确授权；保留无关用户改动、原标签、冻结资料。修改任务入口同时复核互斥/停止/失败输出、类别编号、坐标及备份。
 

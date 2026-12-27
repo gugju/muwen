@@ -541,7 +541,7 @@ class LivePage(QWidget):
     def _can_start(self):
         if self.is_running:
             return False
-        if self.host.runner.is_running or self.host._light_busy:
+        if self.host.tasks.busy:
             self._show_error("训练/标注/转换任务仍在运行；请完成后再检测。")
             return False
         return True
@@ -680,8 +680,10 @@ class LivePage(QWidget):
         proc.finished.connect(lambda code, status: self._finished(code, status, proc))
         proc.errorOccurred.connect(lambda code: self._process_error(proc, code))
         self.loaded_python = python
-        self.host._light_busy = True  # 与训练/外部标注互斥；不是训练 runner。
-        self.host.set_busy(True)
+        if not self.host.tasks.begin("live", self.stop):
+            self.proc = None
+            proc.deleteLater()
+            return
         self._set_busy(True)
         self.state.setText("打开画框窗口中…" if mode == "manual" else "读取模型中…" if mode == "inspect" else "加载 / 连接中…")
         if mode == "manual":
@@ -905,8 +907,7 @@ class LivePage(QWidget):
                 self.state.setText("模型就绪")
         self.proc = None
         proc.deleteLater()
-        self.host._light_busy = False
-        self.host.set_busy(False)
+        self.host.tasks.finish("live")
         self._set_busy(False)
         self._source_changed()
         if self.mode == "run":

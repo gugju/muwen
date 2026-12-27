@@ -83,8 +83,7 @@ def main():
             for key in ("tab4", "tab7"):
                 win.on_train(key)
                 win._train_batch = None
-                win._batch_running = False
-                win.set_busy(False)
+                win.tasks.finish("runner")
             assert "pill" in confirmation.call_args.args[2]
             assert "unrelated-old-project-class" not in confirmation.call_args.args[2]
         assert len(commands) == 2

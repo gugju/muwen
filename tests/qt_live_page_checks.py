@@ -2,7 +2,6 @@
 from pathlib import Path
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
@@ -11,20 +10,17 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from live_page import LivePage
+from task_manager import TaskManager
 
 
 class Host(QWidget):
     def __init__(self):
         super().__init__()
         self.ed_python = QLineEdit(sys.executable)
-        self.runner = types.SimpleNamespace(is_running=False)
-        self._light_busy = False
+        self.tasks = TaskManager()
 
     def on_check_environment(self):
         pass
-
-    def set_busy(self, busy):
-        self._light_busy = busy
 
     def save_config_from_widgets(self):
         pass
@@ -107,7 +103,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(self.page.events.item(0, 0).data(Qt.UserRole)["event_id"], "204")
 
     def test_training_job_blocks_detection(self):
-        self.host.runner.is_running = True
+        self.host.tasks.begin("runner")
         with patch.object(self.page, "_launch") as launch:
             self.page.inspect_model()
         launch.assert_not_called()

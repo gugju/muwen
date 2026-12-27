@@ -1,15 +1,16 @@
 # YOLO 数据集工具箱 — 技术交接文档
 
-> 4.3 现行技术文档：[中文](TECH_DOC.zh-CN.md) / [English](TECH_DOC.en.md)。本文件保留历史交接记录；以下旧文件结构、tkinter、旧输出路径和过往测试数量不应作为当前实现依据。
+> 4.4 现行技术文档：[中文](TECH_DOC.zh-CN.md) / [English](TECH_DOC.en.md)。本文件保留历史交接记录；以下旧文件结构、tkinter、旧输出路径和过往测试数量不应作为当前实现依据。
 
 | | |
 |---|---|
-| **版本** | 4.3 Qt，2026-12-27；后台项目扫描、训练页布局与最终划分 |
+| **版本** | 4.4 Qt，2026-12-27；统一任务管理与本地训练历史 |
 | **作者** | muwen（由 Claude Code 协助开发） |
 | **用途** | 一站式 YOLO 检测数据集制作 + 训练 GUI 工具 |
 | **技术栈** | Python 3.11 / PySide6 Qt / ultralytics / OpenCV / Pillow |
 
 > 以下旧架构章节保留作历史参考，其中 tkinter/root.after/旧路径描述不适用于当前 Qt。
+> 4.4 将配置、任务队列、训练批次、项目存储和历史界面分离至 `app_config.py`、`task_manager.py`、`training_batch.py`、`project_store.py` 和 `history_dialog.py`。
 > 当前 GUI 为 `App(QMainWindow)`，`JobRunner` 由 QTimer 轮询，工作线程经 `_call_ui` 入队回到主线程。
 > 新增 `annotation_io.py`（转换/校验/训练副本）、`annotation_tools.py`（外部软件启动）、
 > `annotation_dialogs.py`（Qt 转换/环境指引）、`task_jobs.py`（检测/SEG作业）。
@@ -310,4 +311,4 @@ P:\
 
 - 仓库位置即工具目录；`.gitignore` 排除 `__pycache__/`、`*.pt`（大文件不入库，见 §2 部署说明）、`config.json`（含个人路径）
 - tag 历史：`v1.0`（基础版）→ `v1.1`（环境自动探测）→ `v2.0`（多模型对比/去重/背景图）→ `v3.0`（训练高级参数）→ `v3.1`（高级参数悬停介绍）→ `v3.2`（深/浅双主题 + UI 布局打磨）→ `v3.3`（双主题+步骤指示+可观测性+标注质量+DPI）
-- 当前程序：`v4.3`（后台项目扫描、训练页布局与最终划分）；保留旧版 tkinter 留档和原版本标签，软著定稿材料不随代码版本更新。
+- 当前程序：`v4.4`（统一任务管理与本地训练历史）；保留旧版 tkinter 留档和原版本标签，软著定稿材料不随代码版本更新。

@@ -195,7 +195,7 @@ class TrainingWorkflowTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--dataset_root") + 1], str(target))
         self.win.runner.desc = start.call_args.kwargs["desc"]
         self.win._on_job_line(f"SAVE_DIR: {target}")
-        self.assertEqual(self.win._train_batch[0]["save_dir"], str(target))
+        self.assertEqual(self.win._train_batch.current["save_dir"], str(target))
 
     def test_split_can_cancel_with_missing_labels_in_second_training(self):
         v, source = self.source("tab7", missing=True)

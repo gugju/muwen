@@ -22,3 +22,7 @@ annotation_exports/
 # 系统
 Thumbs.db
 desktop.ini
+
+# 项目和训练历史（本机）
+/projects.sqlite3
+/projects.sqlite3-*

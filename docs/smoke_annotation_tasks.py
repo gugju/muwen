@@ -109,8 +109,7 @@ def main():
         assert commands[0][commands[0].index("--dataset_root") + 1] == str(root / "dataset")
         assert commands[0][1].endswith("task_jobs.py")
         win._train_batch = None
-        win._batch_running = False
-        win.set_busy(False)
+        win.tasks.finish("runner")
         print("PASS training command / isolated task entry")
 
         with patch.object(annotation_tools, "find_editor", return_value=None), \
@@ -155,8 +154,8 @@ def main():
         dialog.close()
         print("PASS asynchronous conversion dialog")
 
-        win._train_batch = [{"model": str(fake_seg), "task": "segment", "ok": True,
-                             "save_dir": str(root), "elapsed": 3}]
+        win._train_batch = yolo_tool.TrainingBatch(str(root), "segment", [(str(fake_seg), str(fake_seg))], {})
+        win._train_batch.current.update(ok=True, save_dir=str(root), elapsed=3)
         with patch.object(yolo_tool.core, "read_results_summary", return_value={
                 "metrics/mAP50(B)": 0.99, "metrics/mAP50-95(B)": 0.98,
                 "metrics/mAP50(M)": 0.62, "metrics/mAP50-95(M)": 0.42}):

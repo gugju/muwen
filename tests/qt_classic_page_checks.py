@@ -2,7 +2,6 @@
 from pathlib import Path
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
@@ -10,20 +9,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtWidgets import QApplication, QLineEdit, QWidget, QMessageBox
 from classic_page import ClassicPage
 from classic_preprocessing import DEFAULTS
+from task_manager import TaskManager
 
 
 class Host(QWidget):
     def __init__(self):
         super().__init__()
         self.ed_python = QLineEdit(sys.executable)
-        self.runner = types.SimpleNamespace(is_running=False)
-        self._light_busy = False
+        self.tasks = TaskManager()
 
     def on_check_environment(self):
         pass
-
-    def set_busy(self, busy):
-        self._light_busy = busy
 
     def save_config_from_widgets(self):
         pass
@@ -59,7 +55,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(other.manual_classes.text(), "苹果,杯子")
 
     def test_other_jobs_block_all_launches(self):
-        self.host._light_busy = True
+        self.host.tasks.begin("workflow")
         with patch.object(self.page, "_launch") as launch:
             for action in ("inspect", "train", "predict", "preprocess"):
                 self.page.start(action)

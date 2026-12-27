@@ -346,7 +346,7 @@ class ClassicPage(QWidget):
     def _can_start(self):
         if self.is_running:
             return False
-        if self.host.runner.is_running or self.host._light_busy:
+        if self.host.tasks.busy:
             self._error("训练、标注或推理任务仍在运行，请先完成或停止。")
             return False
         return True
@@ -423,8 +423,10 @@ class ClassicPage(QWidget):
         proc.readyReadStandardError.connect(self._stderr)
         proc.finished.connect(lambda code, _status: self._finished(proc, code))
         proc.errorOccurred.connect(lambda code: self._process_error(proc, code))
-        self.host._light_busy = True
-        self.host.set_busy(True)
+        if not self.host.tasks.begin("classic", self.stop):
+            self.proc = None
+            proc.deleteLater()
+            return
         for group in self.groups:
             group.setEnabled(False)
         self.train_button.setEnabled(False)
@@ -552,8 +554,7 @@ class ClassicPage(QWidget):
             self.state.setText("已停止；已保存结果保留")
         self.proc = None
         proc.deleteLater()
-        self.host._light_busy = False
-        self.host.set_busy(False)
+        self.host.tasks.finish("classic")
         for group in self.groups:
             group.setEnabled(True)
         self.set_external_busy(False)

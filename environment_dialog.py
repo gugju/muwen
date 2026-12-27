@@ -151,12 +151,11 @@ class EnvironmentDialog(QDialog):
             self.scan()
 
     def _start(self, text, work, finish):
-        if self._busy or self.app.runner.is_running or self.app._light_busy:
+        if self._busy or self.app.tasks.busy:
             return
         self._busy = True
         self._cancel.clear()
-        self.app._light_busy = True
-        self.app.set_busy(True)
+        self.app.tasks.begin("environment", self._cancel.set)
         self.app.status_label.setText(text)
         self.status.setText(text)
         self.progress.setRange(0, 0)
@@ -178,8 +177,7 @@ class EnvironmentDialog(QDialog):
 
     def _finish(self, callback, result, error):
         self._busy = False
-        self.app._light_busy = False
-        self.app.set_busy(False)
+        self.app.tasks.finish("environment")
         self.app.status_label.setText("空闲")
         self.progress.setRange(0, 100)
         self.progress.setValue(0 if error else 100)

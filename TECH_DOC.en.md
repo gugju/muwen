@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 4.3 — Technical Documentation (English)
+# YOLO Dataset Toolkit 4.4 — Technical Documentation (English)
 
-Application version: **4.3**; document date: 2026-12-27. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **4.4**; document date: 2026-12-27. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -57,7 +57,11 @@ flowchart TD
 | Module | Responsibility |
 |---|---|
 | `workflow_status.py` | Read-only project inventory and per-split annotation coverage, delivered through the UI queue |
-| `yolo_tool.py` | Main window, three workspaces, configuration, task exclusion, JobRunner |
+| `yolo_tool.py` | Window, workspaces and UI state |
+| `app_config.py` | JSON settings and legacy migration |
+| `task_manager.py` | TaskManager owns exclusion and stop routing. JobRunner schedules serial subprocesses. |
+| `training_batch.py` | Frozen parameters, ordered output correlation, final-epoch metrics and CSV |
+| `project_store.py` / `history_dialog.py` | SQLite project registry, training history and reuse |
 | `tool_core.py` / `task_jobs.py` | Original extraction/sampling/pairing/splitting; new detect/SEG entry points and offline guards |
 | `annotation_io.py` | Annotation validation, conversion, common geometry, training copies |
 | `dataset_sources.py` / `editor_sources.py` | External training resolution; editor snapshots, preparation, synchronization |
@@ -70,6 +74,14 @@ flowchart TD
 | `qt_theme.py` / `qt_charts.py` | Five themes, icons, detect/SEG training comparisons |
 
 `realtime_panel.py`, `realtime_job.py`, and `realtime_core.py` are early implementations not connected to the current GUI. Their rules/storage do not describe active live inference. `yolo_tool_tk.py` and old `ui_*` modules are archives.
+
+### Local training history and task lifecycle
+
+Each window uses TaskManager for one foreground task. The queue advances after launch failures and nonzero exits. Stopping marks the active job stopped and pending jobs cancelled in one transaction. Closing waits for exit and persistence. Read-only project scans run independently.
+
+`projects.sqlite3` sits next to `config.json` and uses SQLite user_version 1. Normalized absolute paths identify projects. Each batch has an ID and each model records its own ID, stage, dataset path, submitted parameters, timestamps, status, error, exit code, output and final metrics (B for boxes, M for masks). Changing the selected project leaves batch ownership intact. Locked, corrupt or newer databases produce a warning and allow training to proceed. Back up datasets and weights separately.
+
+The dialog shows up to 200 recent records for the selected project. Unfinished jobs from other sessions remain unconfirmed. Older runs remain available through manual CSV analysis. Selecting a weight fills step ⑤ without starting inference.
 
 ## 4. Seven-Step Workflow and Sources
 
@@ -141,7 +153,7 @@ Exact duplicate images are rejected, but same-scene/consecutive frames can still
 
 | Path | Protocol | Lifecycle |
 |---|---|---|
-| JobRunner / task_jobs | CLI arguments, UTF-8 logs; `SAVE_DIR:` / `JOB_ERROR:`; reader-thread queue + ~100ms QTimer | EOF is not exit; wait for actual exit code. Stop clears queue, terminates, waits 3 seconds before kill, cleans owned Windows process tree |
+| JobRunner / task_jobs | UTF-8 logs, `SAVE_DIR:` and `JOB_ERROR:`. At most 200 events per poll, with a 50 ms idle delay | The reader thread waits for exit. Stop cancels pending jobs and targets the owned process tree on Windows. |
 | live_worker / HighGUI | First stdin JSON line; stdout `YOLO_LIVE:` JSON with type; subsequent stdin `stop` | Prefer graceful stop, kill owned process after 5 seconds if needed; live/image loading 90 seconds or no processing messages for 60 seconds requests stop |
 | classic_worker | First stdin JSON; stdout `CV_ML:` JSON; action inspect/train/predict/preprocess; subsequent stop | Heartbeat every 2 seconds; 90 seconds inactive requests stop, kill after 5 seconds if needed; distinguish ended/error/stopped |
 
@@ -195,6 +207,9 @@ From repository root in an appropriate environment:
 
 ```powershell
 python -m unittest discover -s tests -q
+python tests/qt_training_workflow_checks.py -q
+python tests/qt_task_manager_checks.py -q
+python docs/smoke_training_history.py
 python tests/qt_live_page_checks.py -q
 python tests/qt_classic_page_checks.py -q
 python docs/smoke_classic_ml.py
@@ -207,7 +222,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 4.3 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 4.4 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

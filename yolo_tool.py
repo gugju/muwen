@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v4.3 (2026-12-27) — 后台进度扫描、训练布局与最终划分改进
+版本: v4.4 (2026-12-27) — 统一任务管理与本地训练历史
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -16,15 +16,13 @@ YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 import csv
 import html
 import io
-import json
 import os
 from pathlib import Path
 import queue
-import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
-import time
 
 from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QFont
@@ -34,6 +32,11 @@ from PySide6.QtWidgets import (
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
 
+from app_config import Config, DEFAULT_CONFIG
+from task_manager import TaskManager, JobRunner
+from project_store import ProjectStore
+from training_batch import TrainingBatch, comparison_rows, write_comparison
+import history_dialog
 import qt_charts
 import qt_theme
 import annotation_dialogs
@@ -53,7 +56,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v4.3"
+APP_VERSION = "v4.4"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -71,42 +74,6 @@ def infer_workflow_steps(root):
     """保留供脚本使用的同步入口，界面通过后台扫描获取状态。"""
     return list(scan_project(root).done)
 
-
-DEFAULT_CONFIG = {
-    "version": 2,
-    # 环境路径留空 = 首次启动自动探测（find_python_exe / find_labelimg_exe）
-    "python_exe": "",
-    "labelimg_exe": "",
-    "labelme_exe": "",
-    "annotation_editor": "labelimg",
-    "project_root": "",
-    "recent_projects": [],
-    "classes_text": "gangzhu",
-    "ui": {"theme": "paper"},
-    "live": {},
-    "tab1": {"video_dir": "", "fps": 5.0,
-             "dedup_on": False, "dedup_threshold": 90},
-    "tab2": {"sample_ratio": 0.2, "inner_train_ratio": 0.7},
-    "tab3": {"annotation_source": "project", "external_annotation": {}},
-    "tab4": {"data_source": "project", "external_dataset": {},
-             "task": "detect", "models": ["yolov8n.pt"], "epochs": 300, "imgsz": 224, "batch": 32,
-             "patience": 50, "copy_paste": 0.3, "workers": 2, "cache_ram": False,
-             "adv_show": False,
-             "adv": {"lr0": "", "lrf": "", "weight_decay": "", "mosaic": "",
-                     "fliplr": "", "degrees": "", "cos_lr": True,
-                     "device": "", "seed": ""}},
-    "tab5": {"conf": 0.25, "weight_path": ""},
-    "tab6": {"annotation_source": "project", "external_annotation": {},
-             "r_train": 0.7, "r_val": 0.2, "empty_bg": False,
-             "empty_warn_ratio": 0.3},
-    "tab7": {"data_source": "project", "external_dataset": {},
-             "task": "detect", "models": ["yolov8n.pt"], "epochs": 300, "imgsz": 224, "batch": 32,
-             "patience": 50, "copy_paste": 0.3, "workers": 2, "cache_ram": False,
-             "adv_show": False,
-             "adv": {"lr0": "", "lrf": "", "weight_decay": "", "mosaic": "",
-                     "fliplr": "", "degrees": "", "cos_lr": True,
-                     "device": "", "seed": ""}},
-}
 
 # 预设模型下拉值（多选）
 PRESET_MODELS = ["yolov8n.pt", "yolov8s.pt", "yolo11n.pt", "yolo11s.pt"]
@@ -164,210 +131,6 @@ ADV_DESCRIPTIONS = {
             "· 默认 0；改一个不同数字 = 换一种随机轨迹\n"
             "· 做「同一参数跑两次看波动」或论文复现时有用",
 }
-
-
-# ================================================================ #
-# 配置持久化
-# ================================================================ #
-
-class Config:
-    def __init__(self):
-        self.data = json.loads(json.dumps(DEFAULT_CONFIG))  # 深拷贝默认值
-        self.load()
-
-    def load(self):
-        if not os.path.isfile(CONFIG_PATH):
-            self.auto_detect()   # 全新机器：默认值空白，自动探测环境
-            return
-        try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                disk = json.load(f)
-            for k, v in disk.items():
-                if k == "version":
-                    continue        # 版本号始终以程序内置为准
-                if isinstance(v, dict) and isinstance(self.data.get(k), dict):
-                    self.data[k].update(v)   # tab 子字典合并，兼容新增字段
-                else:
-                    self.data[k] = v
-            self._migrate_v1()
-            self.auto_detect()   # 配置里缺的环境路径用自动探测补齐
-        except Exception:
-            # 配置损坏：备份后用默认值
-            try:
-                shutil.copy2(CONFIG_PATH, CONFIG_PATH + ".bak")
-            except Exception:
-                pass
-            self.auto_detect()
-
-    def _migrate_v1(self):
-        """v1 → v2: 训练页签单值 model 字段 → models 列表"""
-        for key in ("tab4", "tab7"):
-            t = self.data.get(key, {})
-            if isinstance(t, dict) and "model" in t:
-                m = (t.get("model") or "").strip()
-                if m:
-                    t["models"] = [m]
-                t.pop("model", None)
-
-    def auto_detect(self):
-        """python_exe / labelimg_exe 为空时自动探测，让新机器 clone 即用"""
-        if not self.data.get("python_exe"):
-            found = core.find_python_exe()
-            self.data["python_exe"] = found or ""
-        if not self.data.get("labelimg_exe"):
-            found = core.find_labelimg_exe()
-            self.data["labelimg_exe"] = found or ""
-
-    def save(self):
-        try:
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
-
-    def __getitem__(self, key):
-        return self.data[key]
-
-    def get(self, key, default=None):
-        return self.data.get(key, default)
-
-    def setdefault(self, key, default=None):
-        return self.data.setdefault(key, default)
-
-    def __setitem__(self, key, value):
-        self.data[key] = value
-
-
-# ================================================================ #
-# 子进程任务管理器（同一时刻至多一个重活）
-# ================================================================ #
-
-class JobRunner:
-    """
-    Popen + 读线程 + 队列轮询。GUI 只在主线程碰 Qt 对象。
-    支持任务队列：连续 start() 会排队逐个执行；stop() 终止当前并清空队列。
-    """
-
-    def __init__(self, on_line=None, on_exit=None):
-        self.q = queue.Queue()
-        self.proc = None
-        self.on_line = on_line or (lambda line: None)
-        self.on_exit = on_exit or (lambda code: None)
-        self.stopped_by_user = False
-        self.pending = []          # [(cmd_list, desc, on_done)] 待执行队列
-        self.desc = ""             # 当前任务描述
-        self.start_time = 0.0      # 当前任务启动时间（用于统计用时）
-        self.last_elapsed = 0.0    # 上一个任务实际耗时（秒）
-        self._on_done = None
-
-    @property
-    def is_running(self):
-        return self.proc is not None and self.proc.poll() is None
-
-    @property
-    def queue_len(self):
-        """当前执行中 + 排队中的任务数"""
-        return (1 if self.is_running else 0) + len(self.pending)
-
-    def start(self, cmd_list, desc="", on_done=None):
-        """入队并启动（若当前空闲则立即执行第一个）"""
-        self.pending.append((cmd_list, desc, on_done))
-        if not self.is_running:
-            self._launch_next()
-
-    def _launch_next(self):
-        if not self.pending:
-            return
-        cmd_list, desc, on_done = self.pending.pop(0)
-        self.desc = desc
-        self._on_done = on_done
-        self.stopped_by_user = False
-        env = os.environ.copy()
-        env["PYTHONIOENCODING"] = "utf-8"
-        env.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.proc = subprocess.Popen(
-            cmd_list, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace",
-            env=env, cwd=APP_DIR, creationflags=creationflags)
-        self.start_time = time.time()
-
-        def reader():
-            try:
-                for line in self.proc.stdout:
-                    self.q.put(line.rstrip("\r\n"))
-            finally:
-                self.q.put(None)
-
-        threading.Thread(target=reader, daemon=True).start()
-        QTimer.singleShot(100, self._poll)
-
-    def _poll(self):
-        alive = True
-        while True:
-            try:
-                line = self.q.get_nowait()
-            except queue.Empty:
-                break
-            if line is None:                      # 结束哨兵
-                alive = False
-                continue
-            if "%|" in line:                      # tqdm 进度条只保留末帧
-                continue
-            self.on_line(line)
-        if alive and self.is_running:
-            QTimer.singleShot(100, self._poll)
-        elif not alive:
-            # stdout 关闭 ≠ 进程退出（CUDA 清理等可能延后），
-            # 必须真正 wait() 拿准确退出码，否则会误报 -1 失败
-            proc, self.proc = self.proc, None
-            if proc is not None:
-                try:
-                    code = proc.wait(timeout=10)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-                    code = -1
-            else:
-                code = -1
-            self.last_elapsed = time.time() - self.start_time
-            self.on_exit(code if code is not None else -1)
-            # 队列续跑（用户主动停止则清空不续）
-            if not self.stopped_by_user and self.pending:
-                self._launch_next()
-
-    def stop(self):
-        """终止当前任务并清空队列（多模型排队时一键全停）"""
-        if not self.proc:
-            self.pending.clear()
-            return
-        self.stopped_by_user = True
-        self.pending.clear()
-
-        def killer():
-            pid = self.proc.pid
-            try:
-                self.proc.terminate()
-            except Exception:
-                pass
-            try:
-                self.proc.wait(3)
-            except Exception:
-                try:
-                    self.proc.kill()
-                except Exception:
-                    pass
-            # DataLoader 子进程在 Windows 上会残留，连进程树一起收掉
-            if os.name == "nt":
-                try:
-                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                                   capture_output=True, timeout=10)
-                except Exception:
-                    pass
-
-        threading.Thread(target=killer, daemon=True).start()
 
 
 # ================================================================ #
@@ -487,7 +250,9 @@ class App(QMainWindow):
         self.resize(1040, 800)
         self.setMinimumSize(720, 520)
 
-        self.cfg = Config()
+        self.cfg = Config(CONFIG_PATH)
+        self.tasks = TaskManager(self._apply_busy)
+        self.store = ProjectStore(Path(CONFIG_PATH).with_name("projects.sqlite3"))
         self.runner = JobRunner(on_line=self._on_job_line,
                                 on_exit=self._on_job_exit)
         self.start_buttons = []          # 所有需要互斥禁用的按钮
@@ -496,9 +261,9 @@ class App(QMainWindow):
         self._train_vars = {}            # tab4/tab7 -> 控件集合
         self._annotation_vars = {}       # tab3/tab6 -> 外部标注路径
         self._last_save_dir = ""
-        self._on_done_hook = None
-        self._train_batch = None         # 多模型对比: [{model, save_dir, elapsed}]
-        self._batch_running = False
+        self._train_batch = None
+        self._closing = False
+        self._stop_name = None
         self._last_label_stats = None    # 步骤⑤ 质量报告缓存
         self._log_entries = []           # (msg, error) 供主题切换时重绘颜色
         self._step_widgets = []
@@ -514,7 +279,6 @@ class App(QMainWindow):
         self._compare_win = None
         self._py_checked = None
         self._py_ok = False
-        self._light_busy = False
         self._editor_proc = None
         self._conversion_dialog = None
 
@@ -703,7 +467,7 @@ class App(QMainWindow):
 
     def _qa_stop(self):
         self.log("■ 已请求停止当前任务")
-        self.runner.stop()
+        self.tasks.stop()
 
     # ---------------- 工作流步骤指示 ---------------- #
 
@@ -862,17 +626,33 @@ class App(QMainWindow):
                 break
             try:
                 fn(*args, **kwargs)
-            except Exception:
-                pass
+            except Exception as exc:
+                self.log(f"后台结果处理失败：{exc}", error=True)
+
+    @property
+    def _light_busy(self):
+        return self.tasks.busy and self.tasks.owner != "runner"
 
     def set_busy(self, busy, stop_name=None):
+        if busy:
+            if self.tasks.busy:
+                return False
+            self._stop_name = stop_name
+            if stop_name:
+                self._last_save_dir = ""
+                return self.tasks.begin("runner", self.runner.stop)
+            return self.tasks.begin("workflow")
+        return self.tasks.finish("workflow")
+
+    def _apply_busy(self):
+        busy = self.tasks.busy
+        stop_name = self._stop_name if self.tasks.owner == "runner" else None
         for b in self.start_buttons:
             b.setEnabled(not busy)
         for name, b in self.stop_buttons.items():
             b.setEnabled(bool(busy) and name == stop_name)
         if getattr(self, "qa_stop_btn", None):
-            self.qa_stop_btn.setEnabled(bool(busy) and stop_name is not None)
-        self._annotation_busy = bool(busy)
+            self.qa_stop_btn.setEnabled(self.tasks.can_stop)
         self._refresh_external_split_guard()
         if getattr(self, "classic_page", None):
             self.classic_page.set_external_busy(busy)
@@ -947,6 +727,15 @@ class App(QMainWindow):
         self.cb_root.setCurrentText(root)
         self.cb_root.blockSignals(False)
         self.cfg.save()
+        if root and os.path.isdir(root):
+            self._store_action(self.store.remember, root)
+
+    def _store_action(self, operation, *args):
+        try:
+            return operation(*args)
+        except (OSError, sqlite3.Error) as exc:
+            self.log(f"项目库暂不可用，本次记录可能不完整：{exc}", error=True)
+            return None
 
     def _load_config_to_widgets(self):
         c = self.cfg
@@ -1092,6 +881,8 @@ class App(QMainWindow):
         self.badge_label = mk_label(header, APP_VERSION, "badge")
         title_row.addWidget(self.badge_label)
         title_row.addStretch(1)
+        self.history_button = make_btn(header, "训练历史", on_click=self._show_history)
+        title_row.addWidget(self.history_button)
         title_row.addWidget(mk_label(header, "主题", "muted"))
         self.cb_theme = QComboBox(header)
         self.cb_theme.addItems(qt_theme.theme_display_names())
@@ -1224,7 +1015,7 @@ class App(QMainWindow):
 
     def review_image_annotations(self, session_dir, key):
         """只填写微调来源；不自动启动编辑器，仍走确认与原标签快照。"""
-        if self.runner.is_running or self._light_busy:
+        if self.tasks.busy:
             raise ValueError("任务仍在运行，请停止或等待完成后再微调")
         if key not in ("tab3", "tab6"):
             raise ValueError("请选择③或⑥微调")
@@ -1335,6 +1126,8 @@ class App(QMainWindow):
         self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[0])
 
     def on_extract(self):
+        if self.tasks.busy:
+            return
         root = self.require_root()
         if root is None:
             return
@@ -1425,7 +1218,7 @@ class App(QMainWindow):
         self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[1])
 
     def on_move20(self):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         root = self.require_root()
         if root is None:
@@ -1457,7 +1250,6 @@ class App(QMainWindow):
             return
         self.save_config_from_widgets()
         self.status_label.setText("正在抽取…")
-        self._light_busy = True
         self.set_busy(True)
         self.log(f"▶ 抽取: {imgs_all} → {ds}")
 
@@ -1481,7 +1273,6 @@ class App(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _finish_light(self, code, what):
-        self._light_busy = False
         self.set_busy(False)
         self.status_label.setText("空闲")
         if code == 0:
@@ -1597,7 +1388,7 @@ class App(QMainWindow):
             self, self.cb_editor.currentData(), python_exe=self.ed_python.text().strip())
 
     def on_check_environment(self):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         environment_dialog.EnvironmentDialog(self).exec()
 
@@ -1666,10 +1457,9 @@ class App(QMainWindow):
             self.on_sync_external_annotations("tab3")
             return
         root = self.require_root()
-        if root is None or self._light_busy or self.runner.is_running:
+        if root is None or self.tasks.busy:
             return
         names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
-        self._light_busy = True
         self.set_busy(True)
         self.status_label.setText("正在读取标注结果…")
 
@@ -1695,7 +1485,7 @@ class App(QMainWindow):
 
     def _launch_labelimg(self, img_dir, lbl_dir, classes_txt, tag, *, external_source=None):
         # 保留旧方法名以兼容既有调用，实际按界面选择启动外部工具。
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         editor = self.cb_editor.currentData()
         found = self._resolve_editor(editor)
@@ -1712,7 +1502,6 @@ class App(QMainWindow):
                 fo.write("\n".join(names) + "\n")
             self.log(f"已生成 classes.txt: {classes_txt}")
         self.save_config_from_widgets()
-        self._light_busy = True
         self.set_busy(True)
         self.status_label.setText("正在准备外部标注…")
 
@@ -1858,7 +1647,7 @@ class App(QMainWindow):
         self._render_steps()
 
     def _refresh_external_split_guard(self):
-        enabled = not self._annotation_is_external("tab6") and not getattr(self, "_annotation_busy", False)
+        enabled = not self._annotation_is_external("tab6") and not self.tasks.busy
         if getattr(self, "btn_split", None):
             self.btn_split.setEnabled(enabled)
         if getattr(self, "_final_split_group", None):
@@ -1902,7 +1691,7 @@ class App(QMainWindow):
         return editor_sources.resolve(*(paths[k].text().strip() for k in ("images_dir", "labels_dir", "classes_file")))
 
     def _check_annotation_source(self, key):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         self._invalidate_annotation_source(key)
         try:
@@ -1926,7 +1715,7 @@ class App(QMainWindow):
             "图片不移动，不修改类别文件，不重新划分。请勿改变类别顺序。继续？")
 
     def on_external_annotation(self, key):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         try:
             source = self._external_annotation_source(key)
@@ -1940,7 +1729,7 @@ class App(QMainWindow):
                               "外部微调 " + key, external_source=source)
 
     def on_sync_external_annotations(self, key):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         try:
             source = self._external_annotation_source(key)
@@ -1951,7 +1740,6 @@ class App(QMainWindow):
         if not self._confirm_external_annotation(source, report, "结果同步"):
             return
         self.save_config_from_widgets()
-        self._light_busy = True
         self.set_busy(True)
         self.status_label.setText("正在读取外部微调结果…")
 
@@ -2275,7 +2063,7 @@ class App(QMainWindow):
         return None
 
     def _start_external_split(self, key):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         root = self.require_root()
         if root is None:
@@ -2289,7 +2077,6 @@ class App(QMainWindow):
         if options is None:
             return
         v = self._train_vars[key]
-        self._light_busy = True
         self.set_busy(True)
         v["data_source"].setEnabled(False)
         v["external_frame"].setEnabled(False)
@@ -2332,7 +2119,6 @@ class App(QMainWindow):
                     f"有 {len(plan.missing)} 张图片缺少同名标签，将跳过；不会自动当作背景。"
                     f"\n仍将复制 {sum(plan.counts.values())} 个有效配对。继续划分？"):
                 enable_source()
-                self._light_busy = False
                 self.set_busy(False)
                 self.status_label.setText("空闲")
                 self.log("已取消划分，未复制数据。")
@@ -2424,19 +2210,6 @@ class App(QMainWindow):
         adv["cos_lr"] = bool(v["adv_cos"].isChecked())
         return adv, None
 
-    def _adv_cmd_args(self, adv):
-        """高级参数字典 → 命令行参数列表（值为 None/空的字段不传，用默认）"""
-        args = []
-        for k in ("lr0", "lrf", "weight_decay", "mosaic", "fliplr", "degrees",
-                  "device", "seed"):
-            val = adv.get(k)
-            if val is None or val == "":
-                continue
-            args += [f"--{k}", str(val)]
-        if "cos_lr" in adv:
-            args += ["--cos_lr", "1" if adv["cos_lr"] else "0"]
-        return args
-
     def _collect_models(self, v):
         """收集勾选的预设模型 + 自定义输入，去重保序"""
         models = [m for m, ck in v["model_cbs"] if ck.isChecked()]
@@ -2470,6 +2243,7 @@ class App(QMainWindow):
         """路径改变时立即清除旧统计，后台更新新项目。"""
         self._inventory = WorkflowStatus()
         self._step_done = list(self._inventory.done)
+        self._last_training_run = ""
         self.refresh_yaml_labels()
         self._update_preview2()
         self._update_preview6()
@@ -2505,7 +2279,7 @@ class App(QMainWindow):
         self.lb_preview6.setText(text)
 
     def on_train(self, key):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         root = self.require_root()
         if root is None:
@@ -2515,7 +2289,6 @@ class App(QMainWindow):
         v = self._train_vars[key]
         task = v["task"].currentData()
         external = v["data_source"].currentData() == "external"
-        source_args = []
         inspect_paths = {}
         kind = self.train_tabs_meta[key]
         sub = "dataset" if kind == "dataset" else "final_dataset"
@@ -2530,8 +2303,6 @@ class App(QMainWindow):
             ds_root, names = source["dataset_root"], source["names"]
             classes_txt = source["classes_file"]
             inspect_paths = {k: source[k] for k in ("images_root", "labels_root")}
-            for field in ("images_root", "labels_root", "classes_file"):
-                source_args += ["--" + field, source[field]]
         else:
             names = core.read_classes(classes_txt) if os.path.isfile(classes_txt) else []
         if not external and not names:
@@ -2600,38 +2371,30 @@ class App(QMainWindow):
             return
         self.save_config_from_widgets()
         models = [model for model, _ in resolved_models.values()]
-        # 多模型对比批次记录
-        self._train_batch = [{"model": m, "task": task, "save_dir": "", "elapsed": 0.0,
-                              "ok": False} for m in models]
-        self._batch_running = True
-        self.status_label.setText(f"训练中 {models[0]} (1/{len(models)})")
+        parameters = {name: v[name].value() for name in
+                      ("epochs", "imgsz", "batch", "patience", "copy_paste", "workers")}
+        parameters.update(dataset_root=ds_root, cache_ram=int(v["cache"].isChecked()))
+        parameters.update(adv)
+        parameters["cos_lr"] = int(adv["cos_lr"])
+        if external:
+            parameters.update(inspect_paths, classes_file=classes_txt)
+        self._train_batch = TrainingBatch(root, task, resolved_models.values(), parameters)
         self.set_busy(True, key)
+        self._store_action(self.store.enqueue, root, key, self._train_batch.runs)
         self.log(f"▶ 加入训练队列 {len(models)} 个模型: {', '.join(models)}")
         self.log(f"  源数据集: {ds_root} · 任务 {task} · 使用独立训练副本")
         if external:
             self.log(f"  图片: {source['images_root']} · 标签: {source['labels_root']}")
             self.log(f"  类别文件: {classes_txt} · 输出项目: {root}")
-        adv_args = self._adv_cmd_args(adv)
-        for i, (model, model_path) in enumerate(resolved_models.values(), 1):
-            cmd = [self.cfg["python_exe"],
-                   os.path.join(APP_DIR, "task_jobs.py"),
-                   "--job", "train",
-                   "--task", task, "--dataset_root", ds_root, "--model", model_path,
-                   "--project_root", root,
-                   "--epochs", str(v["epochs"].value()),
-                   "--imgsz", str(v["imgsz"].value()),
-                   "--batch", str(v["batch"].value()),
-                   "--patience", str(v["patience"].value()),
-                   "--copy_paste", str(v["copy_paste"].value()),
-                   "--workers", str(v["workers"].value()),
-                   "--cache_ram", "1" if v["cache"].isChecked() else "0"]
-            cmd += source_args + adv_args
-            self.runner.start(cmd, desc=f"训练 {model} ({i}/{len(models)})",
-                              on_done=self._on_train_job_done)
+        script = os.path.join(APP_DIR, "task_jobs.py")
+        for run, command, description in self._train_batch.commands(self.cfg["python_exe"], script):
+            self.runner.start(command, desc=description,
+                              on_start=lambda r=run: self._training_started(r))
 
-    def _on_train_job_done(self):
-        """单个模型训练收尾：记录完成状态（save_dir 已在 SAVE_DIR 行记录）"""
-        pass  # 完成状态在 _on_job_exit 统一处理
+    def _training_started(self, run):
+        self._store_action(self.store.started, run["id"])
+        self._last_save_dir = ""
+        self.status_label.setText(self.runner.desc)
 
     def _set_progress(self, kind, cur, total, suffix=""):
         """更新底部进度条。kind: epoch|raw|reset"""
@@ -2652,55 +2415,13 @@ class App(QMainWindow):
 
     def _collect_batch_metrics(self):
         """把当前/最近一次多模型批次整理成对比行。"""
-        batch = self._train_batch or []
-        rows = []
-        for item in batch:
-            m = item.get("model", "")
-            ok = bool(item.get("ok")) and bool(item.get("save_dir"))
-            row = {
-                "model": m,
-                "task": item.get("task", "detect"),
-                "metric_kind": "mask" if item.get("task") == "segment" else "box",
-                "ok": ok,
-                "status": "ok" if ok else "fail",
-                "map50": None,
-                "map95": None,
-                "elapsed": item.get("elapsed"),
-                "save_dir": item.get("save_dir") or "",
-            }
-            if ok:
-                r = core.read_results_summary(item["save_dir"]) or {}
-                suffix = "M" if item.get("task") == "segment" else "B"
-                row["map50"] = r.get(f"metrics/mAP50({suffix})")
-                row["map95"] = r.get(f"metrics/mAP50-95({suffix})")
-            rows.append(row)
-        return rows
+        return comparison_rows(self._train_batch.runs)
 
     def _write_compare_csv(self, rows):
-        """汇总写入 <root>/result/compare_summary.csv，返回路径或 None"""
-        root = (self.cb_root.currentText() or "").strip() or \
-               (self.cfg.get("project_root") or "").strip()
-        if not root or not os.path.isdir(root):
-            return None
-        out_dir = os.path.join(root, "result")
         try:
-            os.makedirs(out_dir, exist_ok=True)
-            segment = rows and rows[0].get("task") == "segment"
-            path = os.path.join(out_dir, "compare_summary_segment.csv" if segment else "compare_summary.csv")
-            import csv
-            with open(path, "w", encoding="utf-8-sig", newline="") as f:
-                w = csv.writer(f)
-                w.writerow(["model", "task", "metric_kind", "status", "map50", "map50_95",
-                            "elapsed_sec", "save_dir"])
-                for r in rows:
-                    w.writerow([
-                        r.get("model"), r.get("task"), r.get("metric_kind"), r.get("status"),
-                        r.get("map50"), r.get("map95"),
-                        r.get("elapsed"), r.get("save_dir") or "",
-                    ])
-            return path
-        except Exception as e:
-            self.log(f"[警告] 写入对比 CSV 失败: {e}", error=True)
+            return write_comparison(self._train_batch.root, rows)
+        except OSError as exc:
+            self.log(f"[警告] 写入对比 CSV 失败: {exc}", error=True)
             return None
 
     def _show_compare_window(self, rows):
@@ -2738,7 +2459,8 @@ class App(QMainWindow):
                 except (TypeError, ValueError):
                     self.log(f"{m:<16}  (指标读取异常)")
             if r.get("save_dir"):
-                self._last_training_run = r["save_dir"]
+                if self.p_root() == self._train_batch.root:
+                    self._last_training_run = r["save_dir"]
                 best = os.path.join(r["save_dir"], "weights", "best.pt")
                 if os.path.isfile(best):
                     self.log(f"  └ best.pt: {best}")
@@ -2747,8 +2469,13 @@ class App(QMainWindow):
             self.log(f"对比 CSV: {csv_path}")
         self.log("=" * 64)
         self.log("提示: 结果目录已保存各模型 best.pt 与曲线，可点『打开结果文件夹』查看")
-        if any_ok:
+        if any_ok and not self._closing:
             QTimer.singleShot(200, lambda rs=rows: self._show_compare_window(rs))
+
+    def _show_history(self):
+        dialog = history_dialog.HistoryDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _view_training_analysis(self):
         root = self.p_root()
@@ -2757,7 +2484,9 @@ class App(QMainWindow):
             self, "选择 YOLO 训练结果 results.csv", initial, "训练记录 (results.csv)")
         if not path:
             return
-        csv_path = Path(path)
+        self._analyze_csv(Path(path))
+
+    def _analyze_csv(self, csv_path):
         if csv_path.name.lower() != "results.csv":
             msg_error(self, "请选择 results.csv", "选择单个 YOLO 训练目录中的 results.csv，不是多模型对比汇总。")
             return
@@ -2910,7 +2639,7 @@ class App(QMainWindow):
             ed.setText(str(Path(p).resolve()))
 
     def on_predict(self):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         root = self.require_root()
         if root is None:
@@ -3135,7 +2864,7 @@ class App(QMainWindow):
         self._launch_labelimg(img_dir, lbl_dir, classes_txt, "rest微调")
 
     def on_final_split(self):
-        if self._light_busy or self.runner.is_running:
+        if self.tasks.busy:
             return
         if self._annotation_is_external("tab6"):
             msg_error(self, "外部标注不参与最终划分",
@@ -3152,7 +2881,6 @@ class App(QMainWindow):
         if rt + rv > 1.0 + 1e-9:
             msg_error(self, "比例错误", "train 和 val 比例之和不能超过 100%。")
             return
-        self._light_busy = True
         self.set_busy(True)
         self.status_label.setText("正在核对标注及划分数量…")
 
@@ -3175,7 +2903,6 @@ class App(QMainWindow):
         threading.Thread(target=check, daemon=True).start()
 
     def _cancel_split(self):
-        self._light_busy = False
         self.set_busy(False)
         self.status_label.setText("空闲")
         self.refresh_workflow_steps()
@@ -3253,79 +2980,60 @@ class App(QMainWindow):
         if line.startswith("SAVE_DIR:"):
             save_dir = line.split(":", 1)[1].strip()
             self._last_save_dir = save_dir
-            # 记录到多模型对比批次中的当前模型
-            if self._train_batch and self.runner.desc.startswith("训练 "):
-                model = self.runner.desc.rsplit(" (", 1)[0][len("训练 "):].strip()
-                for item in self._train_batch:
-                    if item["model"] == model and not item["save_dir"]:
-                        item["save_dir"] = save_dir
-                        break
+            if self._train_batch:
+                self._train_batch.current["save_dir"] = save_dir
             return
         if "JOB_ERROR:" in line:
+            if self._train_batch:
+                self._train_batch.current["error"] = line[:2000]
             self.log(line, error=True)
             return
         # 训练 epoch 进度：ultralytics 行形如 "  2/10     0.2G ..."
-        if self._train_batch and self.runner.desc.startswith("训练 "):
+        if self._train_batch:
             s = line.strip()
             if "/" in s:
                 head = s.split()[0] if s.split() else ""
                 if "/" in head:
                     a, _, b = head.partition("/")
                     if a.isdigit() and b.isdigit() and int(b) > 0 and int(a) >= 0:
-                        model = self.runner.desc.rsplit(" (", 1)[0][len("训练 "):].strip()
+                        model = self._train_batch.current["model"]
                         self._set_progress(
                             "epoch", int(a), int(b),
                             f"训练 {model} · epoch {a}/{b}")
         self.log(line)
 
     def _on_job_exit(self, code):
-        # —— 训练队列批次：记录完成情况，队列没空则继续（保持 busy）——
-        if self._train_batch and self.runner.desc.startswith("训练 "):
-            model = self.runner.desc.rsplit(" (", 1)[0][len("训练 "):].strip()
-            for item in self._train_batch:
-                if item["model"] == model and not item["ok"]:
-                    item["ok"] = (code == 0)
-                    item["elapsed"] = self.runner.last_elapsed
-                    break
-            if code == 0:
-                self.log(f"✔ {model} 训练完成 ({self.runner.last_elapsed:.1f}s)")
+        stopped = self.runner.stopped_by_user
+        batch = self._train_batch
+        if batch:
+            changes = batch.complete(code, self.runner.last_elapsed, stopped)
+            self._store_action(self.store.finish, changes)
+            current = changes[0][0]
+            if current["ok"]:
+                self.log(f"✔ {current['model']} 训练完成 ({current['elapsed']:.1f}s)")
             else:
-                self.log(f"✘ {model} 训练{'被停止' if self.runner.stopped_by_user else '失败'}"
-                         f" (exit={code})", error=True)
+                reason = "已停止" if stopped else current.get("error") or f"失败 (exit={code})"
+                self.log(f"✘ {current['model']} 训练{reason}", error=True)
             if self.runner.pending:
-                nxt = self.runner.pending[0][1]
-                pos = self.runner.queue_len
-                total = len(self._train_batch)
-                self.status_label.setText(f"训练中 {nxt} ({pos}/{total})")
-                self.log(f"队列中下一个: {nxt} ({pos}/{total})")
                 self._set_progress("reset", 0, 0)
-                return   # 队列继续，按钮保持禁用
-
-        # —— 常规任务 / 批次结束 ——
-        self.set_busy(False)
+                self.log(f"队列下一项：{self.runner.pending[0].description}")
+                return
+        elif stopped or code != 0:
+            reason = "被用户停止" if stopped else f"失败 (exit={code})"
+            self.log(f"✘ 任务{reason}", error=True)
+        else:
+            self.log("✔ 任务完成")
+            if self._last_save_dir:
+                self.log(f"产物目录: {self._last_save_dir}")
+        self.tasks.finish("runner")
         self._set_progress("reset", 0, 0)
         self.status_label.setText("空闲")
         self.refresh_workflow_steps()
-        if code == 0:
-            self.log("✔ 任务完成")
-            hook = getattr(self.runner, "_on_done", None)
-            if hook:
-                try:
-                    hook()
-                except Exception as e:
-                    self.log(f"[警告] 收尾操作出错: {e}", error=True)
-            if self._last_save_dir:
-                self.log(f"产物目录: {self._last_save_dir}")
-        else:
-            reason = "被用户停止" if self.runner.stopped_by_user else \
-                     f"失败 (exit={code})"
-            self.log(f"✘ 任务{reason}", error=True)
-
-        # 多模型批次全部结束 → 输出对比汇总
-        if self._train_batch:
+        if batch:
             self._print_training_summary()
             self._train_batch = None
-            self._batch_running = False
+        if self._closing:
+            QTimer.singleShot(0, self.close)
 
     # ---------- 关闭保护 ---------- #
 
@@ -3358,12 +3066,15 @@ class App(QMainWindow):
             event.ignore()
             return
         if self.runner.is_running:
-            if not msg_okcancel(
-                    self, "任务运行中", "后台任务还在运行，确定退出？\n"
-                                        "(退出会终止当前任务进程)"):
-                event.ignore()
-                return
-            self.runner.stop()
+            event.ignore()
+            if not self._closing and msg_okcancel(
+                    self, "任务运行中", "停止当前进程、取消排队任务并保存记录后退出？"):
+                self._closing = True
+                if self.runner.is_running:
+                    self.tasks.stop()
+                else:
+                    QTimer.singleShot(0, self.close)
+            return
         self._ui_timer.stop()
         self._scan_timer.stop()
         self._scan_generation += 1
