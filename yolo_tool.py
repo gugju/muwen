@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v5.0 (2026-12-28) — 项目首页与工作区导航
+版本: v5.1 (2026-12-28) — 数据集浏览与版本管理
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -38,6 +38,7 @@ from project_store import ProjectStore
 from training_batch import TrainingBatch, comparison_rows, write_comparison
 import history_dialog
 from studio import Studio
+from library_page import LibraryPage
 import qt_charts
 import qt_theme
 import annotation_dialogs
@@ -57,7 +58,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v5.0"
+APP_VERSION = "v5.1"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -1004,6 +1005,10 @@ class App(QMainWindow):
         self.classic_page = classic_page.ClassicPage(self)
         self.workspace_stack.addWidget(self.classic_page)
         self.studio = Studio(self)
+        self.library = LibraryPage(self)
+        self.studio.pages.addWidget(self.library)
+        self.studio.add("library", "数据集", "folder", self.library.show_library)
+        self.studio.restyle()
         shell_layout.addWidget(self.studio, 1)
 
     def _switch_workspace(self, index):

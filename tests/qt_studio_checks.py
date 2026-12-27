@@ -34,6 +34,36 @@ class StudioTests(unittest.TestCase):
             time.sleep(.01)
             self.assertLess(time.monotonic(), deadline)
 
+    def test_data_browser_and_version(self):
+        from PIL import Image
+        src = self.root / "raw"
+        src.mkdir()
+        (src / "classes.txt").write_text("part")
+        for i in range(3):
+            Image.new("RGB", (64, 64), "blue").save(src / f"sample{i}.jpg")
+        (src / "sample0.txt").write_text("0 .5 .5 .6 .3")
+        (src / "sample1.txt").write_text("5 .5 .5 .6 .3")
+        self.w.studio.choose(str(self.root))
+        page = self.w.library
+        page.show_library()
+        page.populate(src)
+        self.wait(lambda: page.data and page.grid.count() == 3)
+        self.assertEqual(page.data.distribution["part"], 1)
+        self.assertTrue(all(r.duplicate for r in page.data.samples))
+        self.assertEqual(page.data.samples[1].state, "异常")
+        page.category.setCurrentIndex(1)
+        self.assertEqual(page.grid.count(), 1)
+        self.wait(lambda: not page.grid.item(0).icon().isNull())
+        (src / "sample1.txt").write_text("")
+        page.reload()
+        self.wait(lambda: page.data and page.grid.count() == 3)
+        page.copy(self.root / "versions", snapshot=True, note="检查")
+        self.wait(lambda: page.data and page.data.readonly)
+        self.assertEqual(len(page.data.samples), 3)
+        self.assertEqual((src / "sample0.txt").read_text(), "0 .5 .5 .6 .3")
+        page.train()
+        self.assertEqual(self.w.nb.currentIndex(), 3)
+
     def test_project_creation_and_navigation(self):
         h = self.w.studio
         self.assertEqual(h.active, "home")

@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 5.0 — Technical Documentation (English)
+# YOLO Dataset Toolkit 5.1 — Technical Documentation (English)
 
-Application version: **5.0**; document date: 2026-12-28. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **5.1**; document date: 2026-12-28. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -15,6 +15,8 @@ For deployment, maintenance, and extension. Describes the current Qt implementat
 Qt widgets update on the GUI thread; heavy computation runs in the selected Python subprocess. Task launchers enforce mutual exclusion. Multi-model training queues run sequentially, not concurrently with inference or annotation.
 
 **v5.0** studio.py adds the project home, project creation, recent folders, progress and collapsible workspace navigation.
+
+**v5.1** The dataset browser inspects and filters labels, renders paged previews and saves independent library copies or read-only snapshots under versions/.
 
 ## 2. Environment and Deployment
 
@@ -224,7 +226,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 5.0 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 5.1 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 
