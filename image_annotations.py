@@ -167,6 +167,7 @@ def run_annotation(model, options, metadata, stop, *, publish):
                             dst.unlink(missing_ok=True)
                         raise
                 record.update(status="saved" if shapes else "empty", objects=len(shapes),
+                              min_confidence=min((d["confidence"] for d in detections), default=None),
                               image=str(destinations[0]), label=str(destinations[1]), preview=str(destinations[2]))
                 report["saved"] += 1
                 report["empty"] += int(not shapes)

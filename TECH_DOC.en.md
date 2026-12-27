@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 5.2 — Technical Documentation (English)
+# YOLO Dataset Toolkit 5.3 — Technical Documentation (English)
 
-Application version: **5.2**; document date: 2026-12-28. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **5.3**; document date: 2026-12-28. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -19,6 +19,8 @@ Qt widgets update on the GUI thread; heavy computation runs in the selected Pyth
 **v5.1** The dataset browser inspects and filters labels, renders paged previews and saves independent library copies or read-only snapshots under versions/.
 
 **v5.2** epoch_metrics.py publishes per-epoch metrics from the worker. monitor_page.py compares curves and parameters without ranking different datasets.
+
+**v5.3** Review working copies in the native Qt box and polygon editor. Pending items are sorted by minimum confidence. Saving marks a revision reviewed and backs up previous labels. Empty labels represent background.
 
 ## 2. Environment and Deployment
 
@@ -228,7 +230,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 5.2 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 5.3 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

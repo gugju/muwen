@@ -6,9 +6,11 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-5.2-brightgreen)
+![Version](https://img.shields.io/badge/Version-5.3-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
+
+**5.3（2026-12-28）** 模型自动标注记录单图最低置信度。在数据集页导入副本，按「待复核」从低到高排查，未知分数排在最后。Qt 编辑器支持矩形、多边形、调整顶点、撤销重做和换图自动保存。保存即复核，空标签表示背景，旧标签自动备份。复核完成后可创建版本并送往训练。
 
 **5.2（2026-12-28）** 训练控制台接收逐轮指标，绘制损失、mAP、精确率和召回率，显示预计剩余时间与可用的 GPU 指标。支持训练参数预设、历史曲线叠加和参数差异。
 
@@ -28,7 +30,7 @@
 
 **4.2（2026-12-08）**：④/⑦可对平铺的外部标注一键生成划分副本，④/⑤/⑦可选择其他目录的本地权重；YOLO 训练后生成[离线诊断与参数建议](docs/training-analysis.md)。版本变化见 [更新日志](CHANGELOG.md)。
 
-5.2 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+5.3 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -154,8 +156,8 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 5.2 中文技术文档
-├── TECH_DOC.en.md      # 5.2 English technical documentation
+├── TECH_DOC.zh-CN.md   # 5.3 中文技术文档
+├── TECH_DOC.en.md      # 5.3 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）

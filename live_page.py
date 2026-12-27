@@ -314,6 +314,9 @@ class LivePage(QWidget):
         self.image_results.cellDoubleClicked.connect(self._open_image_result)
         result_layout.addWidget(self.image_results)
         result_layout.addWidget(label("双击查看预览；完整结果及失败原因见 report.json。", "muted"))
+        review = QPushButton("到数据集复核 · 低置信优先")
+        review.clicked.connect(self.open_review)
+        result_layout.addWidget(review)
         detail_split.addWidget(self.image_results_group)
         detail_split.setSizes([190, 390])
         detail_split.setMinimumHeight(165)
@@ -430,6 +433,17 @@ class LivePage(QWidget):
             path, _ = QFileDialog.getOpenFileName(self, "选择图片", self.ed_image.text(), "图片 (*.jpg *.jpeg *.png)")
         if path:
             self.ed_image.setText(path)
+
+    def open_review(self):
+        if not self.image_session_dir or self.host.tasks.busy:
+            self.notice.setText("请先等待自动标注完成。")
+            return
+        page = self.host.library
+        page.show_library()
+        page.search.clear()
+        page.split.setCurrentIndex(0)
+        page.state.setCurrentText("待复核")
+        page.populate(self.image_session_dir)
 
     def _choose_annotation_output(self):
         path = QFileDialog.getExistingDirectory(self, "图片标注输出目录", self.ed_annotation_output.text())

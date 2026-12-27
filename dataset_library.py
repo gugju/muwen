@@ -26,6 +26,21 @@ class Sample:
     duplicate: bool = False
     fingerprint: str = ""
     score: float = None
+    revision: str = ""
+    reviewed: bool = False
+
+    @property
+    def review_path(self):
+        return self.labels / ".review" / (self.image.name + ".json")
+
+    def signature(self, names):
+        source = aio.source_for(self.image, self.labels)
+        digest = hashlib.sha256(json.dumps([self.fingerprint, names]).encode())
+        for path in dict.fromkeys([source, self.target]):
+            if path and path.is_file():
+                digest.update(path.suffix.encode())
+                digest.update(path.read_bytes())
+        return digest.hexdigest()
 
     @property
     def target(self):
@@ -45,6 +60,52 @@ class Dataset:
         return Counter(shape.label for row in self.samples for shape in row.shapes)
 
 
+def _metadata(path):
+    try:
+        obj = json.loads(path.read_text("utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _scores(root):
+    scores = {}
+    for file in ("report.json", "import.json", "snapshot.json"):
+        rows = _metadata(root / file).get("records")
+        for item in rows if isinstance(rows, list) else []:
+            if not isinstance(item, dict):
+                continue
+            value, name = item.get("min_confidence"), item.get("image")
+            if isinstance(name, str) and isinstance(value, (float, int)) and 0 <= value <= 1:
+                scores[Path(name).name if file == "report.json" else name] = value
+    return scores
+
+
+def save_review(data, row, shapes):
+    if data.readonly or row.problem or not data.classes or not data.names:
+        raise ValueError("当前样本无法编辑")
+    if not row.target.resolve().is_relative_to(data.root) or not row.review_path.resolve().is_relative_to(data.root):
+        raise ValueError("标注路径越出数据集")
+    with row.image.open("rb") as stream:
+        if (hashlib.file_digest(stream, "sha256").hexdigest() != row.fingerprint
+                or dataset_sources.read_class_file(data.classes) != data.names
+                or row.signature(data.names) != row.revision):
+            raise ValueError("文件已发生变化，请刷新数据集，避免覆盖其他修改。")
+    text, _ = aio.annotation_text(row.image, shapes, aio.image_size(row.image), data.names,
+                                  "yolo_auto", row.labels)
+    aio._replace_with_backup(row.target, text)
+    if aio.source_for(row.image, row.labels) != row.target:
+        row.target.touch()
+        if aio.source_for(row.image, row.labels) != row.target:
+            raise ValueError("其他格式的标注时间较新，请检查文件时间后刷新。")
+    row.source = row.target
+    row.shapes, _ = aio.read_annotation(row.image, row.source, data.names)
+    row.state = "已标注" if row.shapes else "背景"
+    row.revision = row.signature(data.names)
+    aio._replace_with_backup(row.review_path, json.dumps(dict(revision=row.revision)))
+    row.reviewed = True
+
+
 def inspect(root, remaining=False, cancelled=lambda: False):
     root = Path(root).resolve()
     if remaining:
@@ -57,6 +118,7 @@ def inspect(root, remaining=False, cancelled=lambda: False):
     names = dataset_sources.read_class_file(classes) if classes and classes.is_file() else []
     splits = [s for s in ("train", "val", "test") if (images / s).is_dir()] or [""]
     data = Dataset(root, names, [], classes, (root / "snapshot.json").is_file())
+    scores = _scores(root)
     seen = {}
     for split in splits:
         for path in aio.images_in(images / split):
@@ -78,6 +140,9 @@ def inspect(root, remaining=False, cancelled=lambda: False):
                 if sample.source:
                     sample.shapes, _ = aio.read_annotation(path, sample.source, names)
                     sample.state = "已标注" if sample.shapes else "背景"
+                sample.score = scores.get(path.relative_to(root).as_posix(), scores.get(path.name))
+                sample.revision = sample.signature(names)
+                sample.reviewed = _metadata(sample.review_path).get("revision") == sample.revision
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
                 sample.state, sample.problem = "异常", str(exc)
     return data
@@ -134,8 +199,11 @@ def copy_set(data, destination, samples=None, snapshot=False, note="", names=Non
                 if shapes != row.shapes:
                     raise ValueError("标注或类别已变化，请刷新再试")
                 label_hash = hashlib.sha256(label.read_bytes()).hexdigest()
+            if row.reviewed and row.signature(names) == row.revision:
+                aio._replace_with_backup(label_dir / ".review" / (out.name + ".json"),
+                                         json.dumps(dict(revision=row.revision)))
             records.append(dict(image=out.relative_to(stage).as_posix(), sha256=row.fingerprint,
-                                label_sha256=label_hash))
+                                label_sha256=label_hash, min_confidence=row.score))
         (stage / "classes.txt").write_text("\n".join(names) + "\n", encoding="utf8")
         manifest = dict(version=tag, note=note, source=str(data.root), names=names, records=records)
         (stage / ("snapshot.json" if snapshot else "import.json")).write_text(

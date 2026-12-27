@@ -37,7 +37,7 @@ class LibraryPage(QWidget):
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索图片文件名")
         self.state = QComboBox()
-        self.state.addItems(["全部状态", "未标注", "已标注", "背景", "异常", "重复"])
+        self.state.addItems(["全部状态", "未标注", "已标注", "背景", "异常", "重复", "待复核", "已复核"])
         self.category = QComboBox()
         self.category.setMinimumContentsLength(6)
         self.category.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -70,6 +70,7 @@ class LibraryPage(QWidget):
         self.actions.addWidget(button("导入副本", self.import_copy))
         self.actions.addWidget(button("创建版本", self.snapshot))
         self.actions.addWidget(button("导出选中", self.export))
+        self.actions.addWidget(button("标注与复核", self.review))
         self.actions.addStretch()
         self.actions.addWidget(button("送往训练", self.train, True))
         layout.addLayout(self.actions)
@@ -172,9 +173,13 @@ class LibraryPage(QWidget):
             r for r in (self.data.samples if self.data else [])
             if text in r.image.name.casefold()
             and (not self.state.currentIndex() or r.state == self.state.currentText()
-                 or (self.state.currentText() == "重复" and r.duplicate))
+                 or (self.state.currentText() == "重复" and r.duplicate)
+                 or (self.state.currentText() == "待复核" and not r.reviewed and not r.problem)
+                 or (self.state.currentText() == "已复核" and r.reviewed))
             and (not self.split.currentIndex() or self.split.currentText() == r.split)
             and (not category or any(shape.label == category for shape in r.shapes))]
+        if self.state.currentText() == "待复核":
+            self.filtered.sort(key=lambda r: r.score if r.score is not None else 2)
         self.page = 0
         self.move(0)
 
@@ -190,6 +195,8 @@ class LibraryPage(QWidget):
         self.status.setText(f"匹配 {len(self.filtered)} 张  ·  第 {self.page+1} 页  ·  双击预览")
         for row in rows:
             item = QListWidgetItem(f"{row.image.name}\n{row.split}  {row.state}" + (" · 重复" if row.duplicate else ""))
+            if row.score is not None:
+                item.setText(item.text() + f" · {row.score:.0%}")
             item.setData(Qt.UserRole, row)
             item.setToolTip(row.problem or str(row.image))
             self.grid.addItem(item)
@@ -225,6 +232,30 @@ class LibraryPage(QWidget):
         view.setText("、".join(s.label for s in row.shapes) or row.state)
         view.setIconPixmap(QPixmap.fromImage(q))
         view.exec()
+
+    def review(self):
+        from native_editor import Editor
+        data = self.data
+        if not data or not self.host.require_root():
+            return
+        parent = (Path(self.host.p_root()) / "library").resolve()
+        if data.readonly or data.root.parent != parent or not (data.root / "import.json").is_file():
+            self.status.setText("请先点击「导入副本」，在项目工作副本中标注。")
+            return
+        rows = [r for r in self.filtered if not r.problem]
+        if not rows or not data.names:
+            self.status.setText("请检查类别表及筛选结果。")
+            return
+        item = self.grid.currentItem()
+        current = item.data(Qt.UserRole) if item else None
+        if not self.host.tasks.begin("editor"):
+            self.status.setText("请等待当前任务结束。")
+            return
+        try:
+            Editor(self, data, rows, rows.index(current) if current in rows else 0).exec()
+        finally:
+            self.host.tasks.finish("editor")
+            self.reload()
 
     def import_copy(self):
         if self.data and self.host.require_root():

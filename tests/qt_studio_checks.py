@@ -64,6 +64,60 @@ class StudioTests(unittest.TestCase):
         page.train()
         self.assertEqual(self.w.nb.currentIndex(), 3)
 
+    def test_native_review(self):
+        import json
+        from PIL import Image
+        from PySide6.QtTest import QTest
+        import dataset_library as lib
+        from native_editor import Editor
+        src = self.root / "source"
+        src.mkdir()
+        (src / "classes.txt").write_text("bolt")
+        records = []
+        for name, score in (("a.jpg", .91), ("b.jpg", .23)):
+            Image.new("RGB", (128, 128), "blue").save(src / name)
+            records.append(dict(image=str(src/name), min_confidence=score))
+        (src / "report.json").write_text(json.dumps(dict(records=records)))
+        self.w.studio.choose(str(self.root))
+        path = lib.copy_set(lib.inspect(src), self.root / "library")
+        page = self.w.library
+        page.show_library()
+        page.state.setCurrentText("待复核")
+        page.populate(path)
+        self.wait(lambda: page.data and page.grid.count() == 2)
+        self.assertEqual(page.filtered[0].score, .23)
+        ed = Editor(page, page.data, page.filtered)
+        ed.setAttribute(Qt.WA_DontShowOnScreen)
+        ed.show()
+        self.app.processEvents()
+        view = ed.canvas
+        ed.mode.setCurrentIndex(1)
+        QTest.mousePress(view, Qt.LeftButton, pos=view.screen(15, 20).toPoint())
+        QTest.mouseRelease(view, Qt.LeftButton, pos=view.screen(65, 70).toPoint())
+        self.assertEqual(ed.shapes[0].kind, "box")
+        ed.undo()
+        self.assertFalse(ed.shapes)
+        ed.redo()
+        self.assertTrue(ed.save())
+        ed.selected = 0
+        ed.remove()
+        self.assertFalse(ed.shapes)
+        ed.mode.setCurrentIndex(2)
+        for x, y in [(8, 4), (65, 74), (11, 105)]:
+            QTest.mouseClick(view, Qt.LeftButton, pos=view.screen(x, y).toPoint())
+        QTest.mouseClick(view, Qt.RightButton)
+        self.assertEqual(ed.shapes[-1].kind, "polygon")
+        self.assertTrue(ed.save())
+        ed.close()
+        row = lib.inspect(path).samples[1]
+        self.assertTrue(row.reviewed)
+        self.assertTrue(list((path/"labels/.annotation_backups").glob("*/b.txt")))
+        self.assertFalse((src / "b.txt").exists())
+        row.target.write_text("")
+        self.assertFalse(lib.inspect(path).samples[1].reviewed)
+        with self.assertRaises(ValueError):
+            lib.save_review(page.data, row, [])
+
     def test_epoch_plot_and_presets(self):
         import epoch_metrics
         point = epoch_metrics.parse_row({"epoch": "2", "metrics/mAP50-95(M)": "0.61",

@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v5.2 (2026-12-28) — 训练控制台与实验对比
+版本: v5.3 (2026-12-28) — 原生标注与低置信复核
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -60,7 +60,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v5.2"
+APP_VERSION = "v5.3"
 
 STEP_TITLES = [
     "① 视频抽帧",
