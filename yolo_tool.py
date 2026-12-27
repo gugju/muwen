@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v5.1 (2026-12-28) — 数据集浏览与版本管理
+版本: v5.2 (2026-12-28) — 训练控制台与实验对比
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -37,6 +37,8 @@ from task_manager import TaskManager, JobRunner
 from project_store import ProjectStore
 from training_batch import TrainingBatch, comparison_rows, write_comparison
 import history_dialog
+import epoch_metrics
+from monitor_page import Monitor
 from studio import Studio
 from library_page import LibraryPage
 import qt_charts
@@ -58,7 +60,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v5.1"
+APP_VERSION = "v5.2"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -1008,6 +1010,9 @@ class App(QMainWindow):
         self.library = LibraryPage(self)
         self.studio.pages.addWidget(self.library)
         self.studio.add("library", "数据集", "folder", self.library.show_library)
+        self.monitor = Monitor(self)
+        self.studio.pages.addWidget(self.monitor)
+        self.studio.add("monitor", "训练监控", "chart", self.monitor.show_monitor)
         self.studio.restyle()
         shell_layout.addWidget(self.studio, 1)
 
@@ -1961,7 +1966,22 @@ class App(QMainWindow):
         bf.setContentsMargins(10, 0, 10, 4)
         page_layout.addLayout(bf)
 
+        preset = QComboBox()
+        preset.addItems(["参数预设…", "快速验证", "标准训练", "高分辨率", "专家模式"])
+        preset.setToolTip("只调整 epochs、imgsz、batch 和高级选项可见性。原有高级参数仍会生效。")
+        def choose_preset(index):
+            if index in (1, 2, 3):
+                values = [(3, 320, 4), (100, 640, 16), (150, 960, 4)][index-1]
+                for spin, value in zip((v_epochs, v_imgsz, v_batch), values):
+                    spin.setValue(value)
+            if index == 4:
+                var_adv_show.setChecked(True)
+            preset.setCurrentIndex(0)
+        preset.activated.connect(choose_preset)
+        source_layout.insertWidget(1, preset)
+
         self._train_vars[key] = {
+            "preset": preset,
             "data_source": data_source, "source_paths": source_paths,
             "external_frame": external_frame, "source_status": source_status, "split_button": split_button,
             "task": var_task, "task_hint": task_hint,
@@ -2251,6 +2271,8 @@ class App(QMainWindow):
         self._inventory = WorkflowStatus()
         self._step_done = list(self._inventory.done)
         self._last_training_run = ""
+        if self.studio.active == "monitor":
+            self.monitor.reload()
         if not self.p_root():
             self.studio.refresh()
         self.refresh_yaml_labels()
@@ -2402,6 +2424,7 @@ class App(QMainWindow):
 
     def _training_started(self, run):
         self._store_action(self.store.started, run["id"])
+        self.monitor.start(run)
         self._last_save_dir = ""
         self.status_label.setText(self.runner.desc)
 
@@ -2978,6 +3001,9 @@ class App(QMainWindow):
     # ---------- JobRunner 回调 ---------- #
 
     def _on_job_line(self, line):
+        if line.startswith(epoch_metrics.PREFIX) and self._train_batch:
+            self.monitor.consume(line[len(epoch_metrics.PREFIX):])
+            return
         if line.startswith("PROGRESS"):
             parts = line.split()
             try:
@@ -3041,6 +3067,8 @@ class App(QMainWindow):
         if batch:
             self._print_training_summary()
             self._train_batch = None
+            self.monitor.finished = True
+            self.monitor.reload()
         if self._closing:
             QTimer.singleShot(0, self.close)
 

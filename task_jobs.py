@@ -15,6 +15,7 @@ import annotation_io
 import dataset_sources
 import tool_core as core
 import training_analysis
+import epoch_metrics
 
 
 def offline_job(function):
@@ -107,6 +108,7 @@ def run_train_task(dataset_root, model, project_root, task="detect", *,
     kwargs = {k: v for k, v in params.items() if v is not None}
     kwargs.update(data=data, project=os.path.join(project_root, "result"), name=name)
     core.log(f"＝ 开始训练: {Path(model).name} ({task})")
+    epoch_metrics.attach(y, task)
     y.train(**kwargs)
     save_dir = str(y.trainer.save_dir)
     try:

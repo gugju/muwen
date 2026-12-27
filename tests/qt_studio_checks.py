@@ -64,6 +64,20 @@ class StudioTests(unittest.TestCase):
         page.train()
         self.assertEqual(self.w.nb.currentIndex(), 3)
 
+    def test_epoch_plot_and_presets(self):
+        import epoch_metrics
+        point = epoch_metrics.parse_row({"epoch": "2", "metrics/mAP50-95(M)": "0.61",
+                                         "metrics/mAP50-95(B)": "0.88"}, "segment")
+        self.assertEqual(point["map95"], .61)
+        w = self.w
+        w.monitor.start({"model": "test.pt", "parameters": {}})
+        w.monitor.consume('{"epoch":2,"map95":0.61,"total":10,"seconds":4}')
+        self.assertEqual(w.monitor.plot.lines[0], [(2, .61)])
+        self.assertIn("16 秒", w.monitor.status.text())
+        v = w._train_vars["tab4"]
+        v["preset"].activated.emit(1)
+        self.assertEqual(v["epochs"].value(), 3)
+
     def test_project_creation_and_navigation(self):
         h = self.w.studio
         self.assertEqual(h.active, "home")

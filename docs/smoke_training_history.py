@@ -76,6 +76,7 @@ for path in sys.argv[1:]:
         rows = w.store.history(project)
         assert len(rows) == 2 and all(r["status"] == "success" for r in rows), w._log_entries[-20:]
         assert all(r["map50"] is not None and r["map95"] is not None for r in rows)
+        assert w.monitor.live and w.monitor.live[-1]["epoch"] == 1, w._log_entries[-20:]
         assert rows[0]["batch"] == rows[1]["batch"] and rows[0]["id"] != rows[1]["id"]
         assert (project / "result/compare_summary.csv").is_file()
         w.close()
