@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>训练控制台 · YOLO 数据集工具箱</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3">
+    <path d="M2 11V3h8m12 0h8v8m0 10v8h-8m-12 0H2v-8M6 22l7-8 5 3 8-9"/>
+  </svg>
+  <strong>YOLO <span>训练控制台</span></strong>
+  <button hidden id="logout">退出连接</button>
+</header>
+<main>
+<form id="login">
+  <h1>连接训练主机</h1>
+  <p>在桌面端「部署与远程」开启服务，复制本次会话的令牌。</p>
+  <label for="token">访问令牌</label>
+  <input type="password" id="token" required autocomplete="off" maxlength="100">
+  <button class="primary">连接</button>
+</form>
+<p id="message" role="alert"></p>
+<section id="panel" hidden>
+  <div class="heading"><h1 id="project"></h1><strong id="status" aria-live="polite"></strong></div>
+  <div class="desk">
+    <article>
+      <div class="caption"><span>验证集 · mAP50-95</span><span id="epoch"></span></div>
+      <canvas id="curve" aria-label="最近 500 轮的 mAP50-95 曲线"></canvas>
+      <div id="metrics">
+        <div>mAP50-95<b id="map95"></b></div><div>mAP50<b id="map50"></b></div>
+        <div>精确率<b id="precision"></b></div><div>召回率<b id="recall"></b></div>
+      </div>
+    </article>
+    <form id="run">
+      <h2>训练配置</h2>
+      <dl>
+        <dt>初始权重</dt><dd id="model"></dd>
+        <dt>数据集</dt><dd id="dataset"></dd>
+        <dt>任务</dt><dd id="task"></dd>
+        <dt>边长 / 批次</dt><dd id="shape"></dd>
+      </dl>
+      <label for="epochs">训练轮数</label>
+      <input type="number" id="epochs" required min="1" max="1000" step="1">
+      <button id="start" class="primary">开始训练</button>
+      <button type="button" hidden id="stop">停止本次训练</button>
+    </form>
+  </div>
+  <h2>最近实验</h2>
+  <div class="table"><table>
+    <thead><tr><th>提交时间</th><th>权重</th><th>任务</th><th>状态</th><th>mAP50</th><th>mAP50-95</th></tr></thead>
+    <tbody id="history"></tbody>
+  </table></div>
+</section>
+</main>
+</body>
+</html>

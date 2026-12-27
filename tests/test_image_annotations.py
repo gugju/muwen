@@ -73,6 +73,8 @@ class AnnotationTests(unittest.TestCase):
         shapes, _ = aio.read_annotation(session / "images/药片.png", label, ["行人", "药片"])
         self.assertEqual([s.label for s in shapes], ["药片"])
         self.assertEqual(self.report(session)["saved"], 1)
+        import dataset_library
+        self.assertAlmostEqual(dataset_library.inspect(session).samples[0].score, .9)
 
     def test_predict_receives_filtered_classes_and_options(self):
         calls = []

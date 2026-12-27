@@ -1,5 +1,7 @@
 """Offline Qt -> two serial YOLO jobs -> SQLite -> reopen and select best.pt."""
 import os
+import http.client
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -79,6 +81,7 @@ for path in sys.argv[1:]:
         assert w.monitor.live and w.monitor.live[-1]["epoch"] == 1, w._log_entries[-20:]
         assert rows[0]["batch"] == rows[1]["batch"] and rows[0]["id"] != rows[1]["id"]
         assert (project / "result/compare_summary.csv").is_file()
+        comparison = (project / "result/compare_summary.csv").read_bytes()
         w.close()
         new = yolo_tool.App()
         new.apply_theme("dark")
@@ -95,7 +98,65 @@ for path in sys.argv[1:]:
         assert new.nb.currentIndex() == 4
         assert Path(new.cb_weights.currentText()) == Path(rows[0]["save_dir"]) / "weights/best.pt"
         assert not new.tasks.busy and "torch" not in sys.modules
+        page = new.deployment
+        page.show_page()
+        page.use_best()
+        assert Path(page.weights.text()) == Path(new.cb_weights.currentText())
+        page.size.setValue(64)
+        page.start_export()
+        assert new.tasks.busy
+        while new.tasks.busy:
+            app.processEvents()
+            time.sleep(.025)
+            assert time.monotonic() < deadline
+        assert page.open_bundle.isEnabled(), new._log_entries[-20:]
+        assert (Path(page.folder) / "manifest.json").is_file()
+        page.port.setMinimum(0)
+        page.port.setValue(0)
+        page.toggle_service()
+        assert page.session, page.status.text()
+        server = page.session.service
+
+        def api(path, payload=None):
+            conn = http.client.HTTPConnection(server.host, timeout=5)
+            conn.request("GET" if payload is None else "POST", "/api/"+path,
+                         None if payload is None else json.dumps(payload),
+                         {"Authorization": "Bearer " + server.token, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            data = json.loads(response.read())
+            conn.close()
+            assert response.status in (200, 202), (response.status, data)
+            return data
+
+        snapshot = api("state")
+        assert snapshot["canStart"] and len(snapshot["history"]) == 2
+        api("start", dict(epochs=1, nonce=snapshot["nonce"]))
+        page.poll()
+        assert new.tasks.busy and api("state")["canStop"]
+        while new.tasks.busy:
+            app.processEvents()
+            time.sleep(.015)
+            assert time.monotonic() < deadline
+        page.poll()
+        data = api("state")
+        assert data["status"] == "success" and data["points"][-1]["epoch"] == 1, new._log_entries[-20:]
+        assert data["history"][0]["status"] == "success"
+        assert new.store.history(project)[0]["stage"] == "remote"
+        api("start", dict(epochs=3, nonce=data["nonce"]))
+        page.poll()
+        api("stop", dict(nonce=api("state")["nonce"]))
+        page.poll()
+        while new.tasks.busy:
+            app.processEvents()
+            time.sleep(.015)
+            assert time.monotonic() < deadline
+        page.poll()
+        assert api("state")["status"] == "stopped"
+        assert "torch" not in sys.modules
         new.close()
+        assert not server.thread.is_alive()
+        assert (project / "result/compare_summary.csv").read_bytes() == comparison
+        print("PASS export from history, remote start, metrics and stop")
         print("PASS real Qt queue, two CPU training runs, CSV, SQLite, restart and best.pt selection")
 
 

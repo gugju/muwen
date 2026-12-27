@@ -58,6 +58,35 @@ class TaskTests(unittest.TestCase):
         self.assertFalse(tasks.busy)
         self.assertFalse(tasks.can_stop)
 
+    def test_browser_cannot_interrupt_desktop_job_or_cross_projects(self):
+        import json
+        from deployment_page import Session
+        w = self.window()
+        w.ed_python.setText(sys.executable)
+        model = self.project / "sample.pt"
+        model.touch()
+        params = dict(model=str(model), task="detect", project_root=str(self.project),
+                      dataset_root=str(self.project), imgsz=64, epochs=1, batch=2)
+        session = Session(w, {"parameters": json.dumps(params)}, 0)
+        w.deployment.session = session
+        service = session.service
+        self.addCleanup(w.deployment.shutdown)
+        with patch.object(w, "submit_training") as submit, patch.object(w.tasks, "stop") as stop:
+            # Queued while idle, consumed only after another job acquired the runner.
+            service.commands.put(dict(nonce=session.nonce, epochs=2))
+            self.assertTrue(w.set_busy(True, "tab4"))
+            session.tick()
+            self.assertFalse(service.state["canStart"])
+            self.assertFalse(service.state["canStop"])
+            service.commands.put(dict(nonce=session.nonce))
+            session.tick()
+            submit.assert_not_called()
+            stop.assert_not_called()
+            w.tasks.finish("runner")
+        w.cb_root.setCurrentText(str(self.root))
+        self.assertIsNone(w.deployment.session)
+        self.assertFalse(service.thread.is_alive())
+
     def test_fast_exit_waits_for_delivery_and_failed_launch_continues(self):
         log, codes, done = [], [], []
         runner = JobRunner(log.append, codes.append)

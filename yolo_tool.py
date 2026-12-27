@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v5.3 (2026-12-28) — 原生标注与低置信复核
+版本: v6.0 (2026-12-28) — 模型部署与远程训练
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -39,6 +39,7 @@ from training_batch import TrainingBatch, comparison_rows, write_comparison
 import history_dialog
 import epoch_metrics
 from monitor_page import Monitor
+from deployment_page import Deployment
 from studio import Studio
 from library_page import LibraryPage
 import qt_charts
@@ -60,7 +61,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v5.3"
+APP_VERSION = "v6.0"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -662,6 +663,8 @@ class App(QMainWindow):
         if getattr(self, "qa_stop_btn", None):
             self.qa_stop_btn.setEnabled(self.tasks.can_stop)
         self._refresh_external_split_guard()
+        if getattr(self, "deployment", None):
+            self.deployment.refresh_buttons()
         if getattr(self, "classic_page", None):
             self.classic_page.set_external_busy(busy)
 
@@ -1013,6 +1016,9 @@ class App(QMainWindow):
         self.monitor = Monitor(self)
         self.studio.pages.addWidget(self.monitor)
         self.studio.add("monitor", "训练监控", "chart", self.monitor.show_monitor)
+        self.deployment = Deployment(self)
+        self.studio.pages.addWidget(self.deployment)
+        self.studio.add("deploy", "部署与远程", "box", self.deployment.show_page)
         self.studio.restyle()
         shell_layout.addWidget(self.studio, 1)
 
@@ -2401,7 +2407,6 @@ class App(QMainWindow):
                                     "数值类请填数字（如 0.01），留空则使用默认值")
             return
         self.save_config_from_widgets()
-        models = [model for model, _ in resolved_models.values()]
         parameters = {name: v[name].value() for name in
                       ("epochs", "imgsz", "batch", "patience", "copy_paste", "workers")}
         parameters.update(dataset_root=ds_root, cache_ram=int(v["cache"].isChecked()))
@@ -2409,16 +2414,20 @@ class App(QMainWindow):
         parameters["cos_lr"] = int(adv["cos_lr"])
         if external:
             parameters.update(inspect_paths, classes_file=classes_txt)
-        self._train_batch = TrainingBatch(root, task, resolved_models.values(), parameters)
-        self.set_busy(True, key)
+        self.submit_training(key, root, task, list(resolved_models.values()), parameters, self.cfg["python_exe"])
+
+    def submit_training(self, key, root, task, models, parameters, python):
+        if not self.set_busy(True, key):
+            raise RuntimeError("当前任务尚未结束")
+        self._train_batch = TrainingBatch(root, task, models, parameters)
         self._store_action(self.store.enqueue, root, key, self._train_batch.runs)
-        self.log(f"▶ 加入训练队列 {len(models)} 个模型: {', '.join(models)}")
-        self.log(f"  源数据集: {ds_root} · 任务 {task} · 使用独立训练副本")
-        if external:
-            self.log(f"  图片: {source['images_root']} · 标签: {source['labels_root']}")
-            self.log(f"  类别文件: {classes_txt} · 输出项目: {root}")
+        self.log(f"▶ 加入训练队列 {len(models)} 个模型: {', '.join(m for m, _ in models)}")
+        self.log(f"  源数据集: {parameters['dataset_root']} · 任务 {task} · 使用独立训练副本")
+        if "images_root" in parameters:
+            self.log(f"  图片: {parameters['images_root']} · 标签: {parameters['labels_root']}")
+            self.log(f"  类别文件: {parameters['classes_file']} · 输出项目: {root}")
         script = os.path.join(APP_DIR, "task_jobs.py")
-        for run, command, description in self._train_batch.commands(self.cfg["python_exe"], script):
+        for run, command, description in self._train_batch.commands(python, script):
             self.runner.start(command, desc=description,
                               on_start=lambda r=run: self._training_started(r))
 
@@ -2496,12 +2505,12 @@ class App(QMainWindow):
                 best = os.path.join(r["save_dir"], "weights", "best.pt")
                 if os.path.isfile(best):
                     self.log(f"  └ best.pt: {best}")
-        csv_path = self._write_compare_csv(rows)
+        csv_path = None if self._stop_name == "remote" else self._write_compare_csv(rows)
         if csv_path:
             self.log(f"对比 CSV: {csv_path}")
         self.log("=" * 64)
         self.log("提示: 结果目录已保存各模型 best.pt 与曲线，可点『打开结果文件夹』查看")
-        if any_ok and not self._closing:
+        if any_ok and not self._closing and self._stop_name != "remote":
             QTimer.singleShot(200, lambda rs=rows: self._show_compare_window(rs))
 
     def _show_history(self):
@@ -3060,6 +3069,10 @@ class App(QMainWindow):
             self.log("✔ 任务完成")
             if self._last_save_dir:
                 self.log(f"产物目录: {self._last_save_dir}")
+        if self._stop_name == "export":
+            self.deployment.export_done(code, stopped)
+        if batch:
+            self.deployment.training_done(batch, changes[0][1])
         self.tasks.finish("runner")
         self._set_progress("reset", 0, 0)
         self.status_label.setText("空闲")
@@ -3112,6 +3125,7 @@ class App(QMainWindow):
                 else:
                     QTimer.singleShot(0, self.close)
             return
+        self.deployment.shutdown()
         self._ui_timer.stop()
         self._scan_timer.stop()
         self._scan_generation += 1

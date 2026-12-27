@@ -6,9 +6,11 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-5.3-brightgreen)
+![Version](https://img.shields.io/badge/Version-6.0-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
+
+**6.0（2026-12-28）** 新增「部署与远程」，可将可信 .pt 权重导出为 ONNX 或 TorchScript，验证后生成推理脚本和清单。可选 Web 管理页允许查看实验、跟踪曲线、复用桌面指定的成功实验并停止本次远程训练。默认关闭，跨机器通过 SSH 转发。[使用指南](docs/deployment.md)
 
 **5.3（2026-12-28）** 模型自动标注记录单图最低置信度。在数据集页导入副本，按「待复核」从低到高排查，未知分数排在最后。Qt 编辑器支持矩形、多边形、调整顶点、撤销重做和换图自动保存。保存即复核，空标签表示背景，旧标签自动备份。复核完成后可创建版本并送往训练。
 
@@ -30,7 +32,7 @@
 
 **4.2（2026-12-08）**：④/⑦可对平铺的外部标注一键生成划分副本，④/⑤/⑦可选择其他目录的本地权重；YOLO 训练后生成[离线诊断与参数建议](docs/training-analysis.md)。版本变化见 [更新日志](CHANGELOG.md)。
 
-5.3 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+6.0 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -42,13 +44,13 @@
 
 ③/⑥也支持选择外部图片、标签和类别文件，使用 labelImg / Labelme 微调已有框或轮廓。启动前确认保存位置并备份原标签，编辑关闭后自动读取结果；见 [外部标注微调指南](docs/external-annotation.md)。
 
-顶部新增「模型应用」工作区：加载本地检测/SEG模型，对 USB 摄像头或本地视频显示当前数量，并按所选类别的出现事件保存截图/JSON。不是累计计数或个体跟踪；详细操作与验证边界见 [实时检测指南](docs/live-detection.md)。
+左侧「模型应用」工作区：加载本地检测/SEG模型，对 USB 摄像头或本地视频显示当前数量，并按所选类别的出现事件保存截图/JSON。不是累计计数或个体跟踪；详细操作与验证边界见 [实时检测指南](docs/live-detection.md)。
 
 「模型应用」也支持单张图片 / 图片文件夹自动标注，独立保存 YOLO 标签、类别表与预览，可转到③/⑥人工微调。操作与输出说明见 [图片自动标注指南](docs/image-annotations.md)。
 
-新增「OpenCV 人工画框」试验入口：不加载模型，在独立 OpenCV 窗口画框、移动、缩放、删除、撤销和切换类别，可仅读取已有检测框。**本版不保存任何标签或预览，退出后编辑丢弃**；见 [OpenCV 人工画框指南](docs/opencv-manual-annotations.md)。
+新增「OpenCV 人工画框」试验入口：不加载模型，在独立 OpenCV 窗口画框、移动、缩放、删除、撤销和切换类别，可仅读取已有检测框。**此 OpenCV 试验入口不保存标签或预览，退出后编辑丢弃**；见 [OpenCV 人工画框指南](docs/opencv-manual-annotations.md)。
 
-顶部新增独立「传统机器学习」工作区，支持 **整图分类（类别文件夹）** 和 **目标定位＋分类（Pascal VOC XML）**：HOG＋HSV 颜色特征、OpenCV 线性 SVM，定位使用多尺度滑窗与 NMS。可直接打开人工画框窗口按 S 保存 VOC；训练模型和预测结果另存，原 YOLO 流程保留。详见 [传统机器学习使用指南](docs/classic-ml.md)。这是针对用户样本训练的第一版，不是通用物体识别或实时检测的准确率保证。
+左侧「传统机器学习」工作区，支持 **整图分类（类别文件夹）** 和 **目标定位＋分类（Pascal VOC XML）**：HOG＋HSV 颜色特征、OpenCV 线性 SVM，定位使用多尺度滑窗与 NMS。可直接打开人工画框窗口按 S 保存 VOC；训练模型和预测结果另存，原 YOLO 流程保留。详见 [传统机器学习使用指南](docs/classic-ml.md)。这是针对用户样本训练的第一版，不是通用物体识别或实时检测的准确率保证。
 
 ## 特性
 
@@ -89,6 +91,9 @@ conda activate yolo
 
 # 2. 安装依赖
 pip install -r requirements.txt
+
+# 可选，在训练环境安装 ONNX 导出与验证组件
+pip install -r requirements-onnx.txt
 
 # 3. 安装所需标注工具（建议独立环境，避免 Qt 依赖冲突）
 conda create -n labelimg python=3.11 -y
@@ -156,8 +161,8 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 5.3 中文技术文档
-├── TECH_DOC.en.md      # 5.3 English technical documentation
+├── TECH_DOC.zh-CN.md   # 6.0 中文技术文档
+├── TECH_DOC.en.md      # 6.0 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）

@@ -87,6 +87,7 @@ class Monitor(QWidget):
             box.currentIndexChanged.connect(self.compare)
         layout.addLayout(row)
         self.options = combo()
+        self.options.setMinimumContentsLength(12)
         for key, text in metrics.FIELDS.items():
             self.options.addItem(text, key)
         bar = QHBoxLayout()
