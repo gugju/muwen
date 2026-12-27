@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 4.2 — Technical Documentation (English)
+# YOLO Dataset Toolkit 4.3 — Technical Documentation (English)
 
-Application version: **4.2**; document date: 2026-12-08. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **4.3**; document date: 2026-12-27. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -56,6 +56,7 @@ flowchart TD
 
 | Module | Responsibility |
 |---|---|
+| `workflow_status.py` | Read-only project inventory and per-split annotation coverage, delivered through the UI queue |
 | `yolo_tool.py` | Main window, three workspaces, configuration, task exclusion, JobRunner |
 | `tool_core.py` / `task_jobs.py` | Original extraction/sampling/pairing/splitting; new detect/SEG entry points and offline guards |
 | `annotation_io.py` | Annotation validation, conversion, common geometry, training copies |
@@ -79,6 +80,10 @@ flowchart TD
 5. ⑤ Predict remaining images with `best.pt` in a new directory; synchronize labels into `rest_labels/`. Re-prediction confirms and backs up replaced labels.
 6. ⑥ Refine remaining labels, then **copy** into `final_dataset/` using default 70/20/10 splitting. The initial manual 20% is not automatically merged.
 7. ⑦ Train again on the final dataset.
+
+After 200 ms without further path edits, a single background scan collects file counts. Only the most recent request can update the UI. Tab, theme and ratio changes reuse the snapshot. Refresh manually after external edits. Step ③ counts matching TXT/XML/JSON files including empty labels. Content validation runs separately before training. Steps ④/⑦ keep actions visible. The log expands on errors.
+
+Step ⑥ checks annotations in the background, retaining JSON/XML to TXT synchronization. Preview, confirmation and execution share `split_counts` with rounding remainders assigned to test. Missing labels are skipped by default. Background mode creates empty TXT files only in the output copy. Changes in paired or missing counts abort the operation before copying.
 
 Existing YOLO defaults: epochs=300, imgsz=224, batch=32, patience=50, workers=2. They are not universally optimal. Larger imgsz may help small targets; lower batch for insufficient VRAM. Blank advanced fields do not force framework-default overrides.
 
@@ -202,7 +207,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 4.2 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 4.3 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

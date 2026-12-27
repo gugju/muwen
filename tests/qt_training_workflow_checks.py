@@ -4,13 +4,14 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from PIL import Image
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QSpinBox, QTextBrowser
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QScrollArea, QSpinBox, QTextBrowser
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import yolo_tool
@@ -71,6 +72,88 @@ class TrainingWorkflowTests(unittest.TestCase):
         path.parent.mkdir()
         path.write_bytes(b"isolated mock weight")
         return path
+
+    def test_project_changes_discard_stale_scan_and_previews_reuse_inventory(self):
+        w = self.win
+        release = threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def scan(root):
+            calls.append((root, threading.get_ident()))
+            if root == str(self.project):
+                release.wait(4)
+                return yolo_tool.WorkflowStatus(remaining=99)
+            return yolo_tool.WorkflowStatus(sampled=100, annotated=1, remaining=10, paired=8)
+
+        with patch.object(yolo_tool, "scan_project", side_effect=scan):
+            self.until(lambda: len(calls) == 1)
+            w.cb_root.setCurrentText("intermediate")
+            w.cb_root.setCurrentText(str(self.root))
+            self.until(lambda: w._scan_pending)
+            release.set()
+            self.until(lambda: w._inventory.remaining == 10)
+            w._goto_tab(2)
+            self.assertEqual(w.page_badge.text(), "已配对 1/100")
+            w._goto_tab(5)
+            w.sp_rtrain.setValue(.6)
+            w.ck_empty_bg.setChecked(True)
+            self.assertIn("train 6 / val 2 / test 2", w.lb_preview6.text())
+            self.assertFalse(w._scan_timer.isActive())
+            self.assertEqual([c[0] for c in calls], [str(self.project), str(self.root)])
+            self.assertTrue(all(tid != threading.get_ident() for _, tid in calls))
+
+    def test_final_split_preview_confirmation_cancel_and_copy(self):
+        w = self.win
+        w._goto_tab(5)
+        images, labels = self.project / "images_all", self.project / "rest_labels"
+        images.mkdir()
+        labels.mkdir()
+        (self.project / "dataset").mkdir()
+        (self.project / "dataset/classes.txt").write_text("item\n")
+        for i in range(10):
+            Image.new("RGB", (20, 20)).save(images / f"{i}.png")
+            if i < 8:
+                (labels / f"{i}.txt").write_text("0 .5 .5 .3 .3\n")
+        w.refresh_workflow_steps()
+        self.until(lambda: w._inventory.remaining == 10)
+        self.assertIn("跳过 2 张", w.lb_preview6.text())
+        w.ck_empty_bg.setChecked(True)
+        self.assertIn("新增背景 2 张", w.lb_preview6.text())
+        self.assertIn("train 7 / val 2 / test 1", w.lb_preview6.text())
+        for accepted in (False, True):
+            with patch.object(yolo_tool, "msg_yesno", return_value=accepted) as confirm:
+                w.btn_split.click()
+                self.until(lambda: not w._light_busy)
+                self.assertIn(w.lb_preview6.text().removeprefix("预计划分 · "), confirm.call_args.args[2])
+            self.assertEqual((self.project / "final_dataset").exists(), accepted)
+            self.assertEqual(len(list(labels.glob("*.txt"))), 8)
+        self.assertEqual(len(list(self.project.glob("final_dataset/labels/*/*.txt"))), 10)
+
+    def test_training_actions_stay_visible_and_log_opens_on_error(self):
+        w = self.win
+        w.resize(1366, 768)
+        w.show()
+        self.assertTrue(w.logbox.isHidden())
+        for index in (3, 6):
+            w._goto_tab(index)
+            v = w._train_vars[f"tab{index + 1}"]
+            v["data_source"].setCurrentIndex(v["data_source"].findData("external"))
+            v["adv_show"].setChecked(True)
+            self.app.processEvents()
+            page = w.nb.currentWidget()
+            button = self.button(page, "开始训练 ▶")
+            scroll = page.findChild(QScrollArea)
+            self.assertFalse(scroll.isAncestorOf(button))
+            self.assertTrue(button.isVisible())
+            self.assertTrue(page.rect().contains(button.geometry()))
+            self.assertGreater(scroll.height(), 350)
+            self.assertEqual(w.page_badge.text(), "外部数据集")
+        w.log("测试错误", error=True)
+        self.app.processEvents()
+        self.assertTrue(w.logbox.isVisible())
+        w.log_toggle.click()
+        self.assertTrue(w.logbox.isHidden())
 
     def test_split_auto_selects_copy_and_training_submits_external_weight(self):
         key = "tab4"

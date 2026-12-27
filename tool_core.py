@@ -17,6 +17,7 @@ YOLO数据集工具箱 —— 核心逻辑层
   （cv2.imwrite/imread 在 Windows 中文路径下会静默失败）。
 """
 
+from dataclasses import dataclass
 import argparse
 import glob
 import os
@@ -404,24 +405,60 @@ def pair_images_labels(images_dir, labels_dir):
 # 步骤⑥ 最终划分 (复制, 70/20/10)
 # ---------------------------------------------------------------- #
 
+@dataclass(frozen=True)
+class SplitCounts:
+    train: int
+    val: int
+    test: int
+    backgrounds: int
+    skipped: int
+
+    @property
+    def total(self):
+        return self.train + self.val + self.test
+
+    def summary(self):
+        return (f"共 {self.total} 张 · train {self.train} / val {self.val} / test {self.test}"
+                f" · 新增背景 {self.backgrounds} 张 · 跳过 {self.skipped} 张")
+
+
+def split_counts(paired, missing, r_train, r_val, empty_bg):
+    """预览、确认和复制共用同一取整方式，余数归 test。"""
+    if not (0 < r_train <= 1 and 0 < r_val <= 1 and r_train + r_val <= 1 + 1e-9):
+        raise JobError("train 和 val 必须大于 0，比例之和不能超过 100%")
+    backgrounds = missing if empty_bg else 0
+    total = paired + backgrounds
+    train, val = int(total * r_train), int(total * r_val)
+    return SplitCounts(train, val, total - train - val, backgrounds, missing - backgrounds)
+
+
 def run_split(images_dir, labels_dir, out_root,
-              r_train=0.7, r_val=0.2, empty_bg=False, class_names=None):
+              r_train=0.7, r_val=0.2, empty_bg=False, class_names=None, *, expected_counts=None):
     """
     将 images_dir + labels_dir 的配对样本【复制】划分为:
         out_root/{images,labels}/{train,val,test}
     比例 r_train / r_val / 其余为 test。原件不动。
 
-    empty_bg=True 时：没有标签的图片（预测没检出目标）生成 0 字节空 txt，
+    empty_bg=True 时：仅在输出副本中为缺标签图片生成 0 字节空 txt，
     YOLO 训练视空标签为纯背景负样本，可提升精确率。
     注意风险：若图中实际有目标但第一轮漏检，会被教成背景。
     """
-    r_test = 1.0 - r_train - r_val
-    if r_test < -1e-9:
-        raise JobError(f"比例之和超过 100%: train={r_train:g}, val={r_val:g}")
     if not os.path.isdir(images_dir):
         raise JobError(f"图片目录不存在: {images_dir}")
     if not os.path.isdir(labels_dir):
         raise JobError(f"标签目录不存在: {labels_dir}")
+
+    pairs, missing = pair_images_labels(images_dir, labels_dir)
+    counts = split_counts(len(pairs), len(missing), r_train, r_val, empty_bg)
+    if expected_counts is not None and counts != expected_counts:
+        raise JobError("确认后图片或标签数量已变化，请重新检查并划分。")
+    if not pairs:
+        raise JobError("没有找到任何『图片+标签』配对，请确认标签 txt 与图片同名")
+    if empty_bg:
+        pairs.extend((os.path.join(images_dir, name), None) for name in missing)
+    stems = {os.path.splitext(os.path.basename(img))[0].casefold() for img, _ in pairs}
+    if len(stems) != len(pairs):
+        raise JobError("图片同名，无法唯一对应标签，请先重命名。")
 
     out_images = os.path.join(out_root, "images")
     out_labels = os.path.join(out_root, "labels")
@@ -443,28 +480,9 @@ def run_split(images_dir, labels_dir, out_root,
                   encoding="utf-8") as f:
             f.write("\n".join(class_names) + "\n")
 
-    if empty_bg:
-        # 无检出图片当背景样本：在标签目录生成空 txt，随图一起复制进 final_dataset
-        os.makedirs(labels_dir, exist_ok=True)
-        made = 0
-        for img_name in list_images(images_dir):
-            stem = os.path.splitext(img_name)[0]
-            lbl = os.path.join(labels_dir, stem + ".txt")
-            if not os.path.isfile(lbl):
-                with open(lbl, "w", encoding="utf-8"):
-                    pass
-                made += 1
-        if made:
-            log(f"[背景图] 为 {made} 张无检出图片生成空标签（当背景样本纳入）")
-
-    pairs, missing = pair_images_labels(images_dir, labels_dir)
-    if not pairs:
-        raise JobError("没有找到任何『图片+标签』配对，请确认标签 txt 与图片同名")
-
     random.shuffle(pairs)
-    total = len(pairs)
-    train_count = int(total * r_train)
-    val_count = int(total * r_val)
+    total = counts.total
+    train_count, val_count = counts.train, counts.val
     buckets = [
         ("train", pairs[:train_count]),
         ("val",   pairs[train_count:train_count + val_count]),
@@ -472,30 +490,31 @@ def run_split(images_dir, labels_dir, out_root,
     ]
 
     copied = {"train": 0, "val": 0, "test": 0}
-    skipped_dup = []
     for split_name, plist in buckets:
         for img_src, lbl_src in plist:
-            dst_img = os.path.join(out_images, split_name, os.path.basename(img_src))
-            dst_lbl = os.path.join(out_labels, split_name, os.path.basename(lbl_src))
+            name = os.path.basename(img_src)
+            dst_img = os.path.join(out_images, split_name, name)
+            dst_lbl = os.path.join(out_labels, split_name, os.path.splitext(name)[0] + ".txt")
             if os.path.exists(dst_img) or os.path.exists(dst_lbl):
-                skipped_dup.append(os.path.basename(img_src))
-                continue
+                raise JobError(f"输出文件已存在，停止划分: {dst_img} / {dst_lbl}")
             shutil.copy2(img_src, dst_img)
-            shutil.copy2(lbl_src, dst_lbl)
+            if lbl_src is None:
+                with open(dst_lbl, "xb"):
+                    pass
+            else:
+                shutil.copy2(lbl_src, dst_lbl)
             copied[split_name] += 1
 
     log("＝ 最终划分完成 (复制模式, 原件未动):")
     log(f"  有效配对: {total} 对")
     for split_name in ("train", "val", "test"):
         log(f"    {split_name:<5}: {copied[split_name]} 张")
-    if missing:
-        log(f"  [注意] {len(missing)} 张图片没有标签被跳过 (前10条):")
-        for name in missing[:10]:
-            log(f"    - {name}")
-    if skipped_dup:
-        log(f"  [警告] 目标重名跳过 {len(skipped_dup)} 张")
+    if counts.backgrounds:
+        log(f"  [背景图] 仅在输出副本中生成 {counts.backgrounds} 个空标签")
+    if counts.skipped:
+        log(f"  [注意] {counts.skipped} 张图片没有标签被跳过 (前10条): {missing[:10]}")
     log(f"  输出目录: {out_root}")
-    return {"total": total, **copied, "missing": len(missing)}
+    return {"total": total, **copied, "missing": counts.skipped}
 
 
 # ---------------------------------------------------------------- #

@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v4.2 (2026-12-08) — 外部数据划分、跨目录权重与训练诊断
+版本: v4.3 (2026-12-27) — 后台进度扫描、训练布局与最终划分改进
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLayout, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QScrollArea, QSpinBox, QStackedWidget, QTabWidget, QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
+    QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
 
 import qt_charts
 import qt_theme
@@ -48,11 +48,12 @@ import classic_page
 import task_jobs
 import tool_core as core
 import training_analysis
+from workflow_status import WorkflowStatus, scan_project
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v4.2"
+APP_VERSION = "v4.3"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -67,49 +68,8 @@ STEP_SHORT = ["①抽帧", "②抽取", "③标注", "④训练", "⑤预测", "
 
 
 def infer_workflow_steps(root):
-    """根据项目目录产物推断 7 步完成状态，返回 list[bool]。"""
-    done = [False] * 7
-    if not root or not os.path.isdir(root):
-        return done
-
-    def n_img(d):
-        return len(core.list_images(d)) if os.path.isdir(d) else 0
-
-    def n_txt(d):
-        if not os.path.isdir(d):
-            return 0
-        return sum(1 for f in os.listdir(d)
-                   if f.lower().endswith(".txt") and os.path.isfile(os.path.join(d, f)))
-
-    done[0] = n_img(os.path.join(root, "images_all")) > 0
-    ds_img = os.path.join(root, "dataset", "images", "train")
-    done[1] = n_img(ds_img) > 0 and os.path.isfile(os.path.join(root, "dataset", "classes.txt"))
-    done[2] = n_txt(os.path.join(root, "dataset", "labels", "train")) > 0
-    res = os.path.join(root, "result")
-    best_hits = 0
-    second_trained = False
-    if os.path.isdir(res):
-        for dirpath, dirnames, filenames in os.walk(res):
-            dirnames[:] = [d for d in dirnames if d not in ("__pycache__",)]
-            if "best.pt" in filenames:
-                best_hits += 1
-            # run 目录的 args.yaml 记录了实际使用的数据集（best.pt 在 weights/ 下）；
-            # 只有数据集指向 final_dataset 才是「⑦ 二次训练」的产物
-            if "args.yaml" in filenames and os.path.isfile(
-                    os.path.join(dirpath, "weights", "best.pt")):
-                try:
-                    with open(os.path.join(dirpath, "args.yaml"), "r",
-                              encoding="utf-8", errors="replace") as af:
-                        if "final_dataset" in af.read():
-                            second_trained = True
-                except Exception:
-                    pass
-    done[3] = best_hits >= 1
-    done[4] = n_txt(os.path.join(root, "rest_labels")) > 0
-    done[5] = n_img(os.path.join(root, "final_dataset", "images", "train")) > 0
-    # ⑦ 二次训练：有 final_dataset 且存在用 final_dataset 训练出的 run
-    done[6] = done[5] and second_trained
-    return done
+    """保留供脚本使用的同步入口，界面通过后台扫描获取状态。"""
+    return list(scan_project(root).done)
 
 
 DEFAULT_CONFIG = {
@@ -499,10 +459,10 @@ class SegmentedBar(QFrame):
         if 0 <= idx < len(self._items) and idx != self._sel:
             self._sel = idx
             self._restyle()
-        elif self._pal is not None:
-            self._restyle()
 
     def apply_palette(self, pal, tier="m"):
+        if self._pal == pal and self._tier == tier:
+            return
         self._pal = pal
         self._tier = tier
         self._restyle()
@@ -542,7 +502,15 @@ class App(QMainWindow):
         self._last_label_stats = None    # 步骤⑤ 质量报告缓存
         self._log_entries = []           # (msg, error) 供主题切换时重绘颜色
         self._step_widgets = []
-        self._step_done = [False] * 7
+        self._inventory = WorkflowStatus()
+        self._step_done = list(self._inventory.done)
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setSingleShot(True)
+        self._scan_timer.setInterval(200)
+        self._scan_timer.timeout.connect(self._start_scan)
+        self._scan_generation = 0
+        self._scan_running = False
+        self._scan_pending = False
         self._compare_win = None
         self._py_checked = None
         self._py_ok = False
@@ -560,7 +528,9 @@ class App(QMainWindow):
         self._load_config_to_widgets()
         self.refresh_yaml_labels()
 
-        QTimer.singleShot(80, self._drain_ui)
+        self._ui_timer = QTimer(self)
+        self._ui_timer.timeout.connect(self._drain_ui)
+        self._ui_timer.start(80)
         self.log("欢迎使用 YOLO 数据集工具箱。请先在顶部选择项目根目录。")
         self.log("流程建议按页签顺序: 抽帧→抽取20%→标注→训练→预测→微调划分→二次训练")
         self._report_env()
@@ -601,7 +571,7 @@ class App(QMainWindow):
         if getattr(self, "_last_label_stats", None):
             self._fill_metric_cards(self._last_label_stats)
         qt_theme.try_dark_titlebar(self, qt_theme.is_dark_palette(self.theme_mode))
-        self.refresh_workflow_steps()
+        self._render_steps()
         self.log(f"已切换到{self.pal['label']}主题")
 
     def on_theme_combo(self, text):
@@ -623,7 +593,7 @@ class App(QMainWindow):
             return
         self._tier = tier
         self.setStyleSheet(qt_theme.build_qss(self.pal, tier))
-        self.refresh_workflow_steps()
+        self._render_steps()
 
     # ---------------- 快捷操作列（Quick Actions，方案06） ---------------- #
 
@@ -741,55 +711,63 @@ class App(QMainWindow):
         if 0 <= index < self.nb.count():
             self.nb.setCurrentIndex(index)
 
-    def _build_step_indicator(self, parent):
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        self._step_widgets = []
-        for i, short in enumerate(STEP_SHORT):
-            chip = QPushButton(short, parent)
-            chip.setCursor(Qt.PointingHandCursor)
-            chip.clicked.connect(lambda _c=False, idx=i: self._goto_tab(idx))
-            row.addWidget(chip)
-            self._step_widgets.append(chip)
-        row.addStretch(1)
-        btn = make_btn(parent, "刷新状态", on_click=self.refresh_workflow_steps)
-        row.addWidget(btn)
-        return row
-
     def refresh_workflow_steps(self):
+        """连续输入只扫描最后一个路径。切页、改主题和调比例只使用快照。"""
+        self._scan_generation += 1
+        self._scan_pending = False
+        self._scan_timer.stop()
+        self.refresh_button.setText("扫描中…" if self.p_root() else "刷新状态")
+        if self.p_root():
+            self._scan_timer.start()
+        self._render_steps()
+
+    def _start_scan(self):
+        if self._scan_running:
+            self._scan_pending = True
+            return
+        root, generation = self.p_root(), self._scan_generation
+        self._scan_running = True
+
+        def work():
+            try:
+                status = scan_project(root)
+            except Exception as exc:
+                self._call_ui(self._finish_scan, generation, WorkflowStatus(), str(exc))
+            else:
+                self._call_ui(self._finish_scan, generation, status, None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_scan(self, generation, status, error):
+        self._scan_running = False
+        if generation == self._scan_generation:
+            self.refresh_button.setText("刷新状态")
+            if error:
+                self.log(f"项目扫描失败：{error}", error=True)
+            self._inventory = status
+            self._step_done = list(status.done)
+            self._update_preview2()
+            self._update_preview6()
+            self._render_steps()
+        if self._scan_pending:
+            self._scan_pending = False
+            self._start_scan()
+
+    def _render_steps(self):
         if not self._step_widgets:
             return
-        root = self.p_root()
-        try:
-            self._step_done = infer_workflow_steps(root)
-        except Exception:
-            self._step_done = [False] * 7
-        pal = self.pal or qt_theme.get_palette(self.theme_mode)
-        if getattr(self, "workspace_bar", None):
-            self.workspace_bar.apply_palette(pal, self._tier)
-            self.workspace_bar.set_selected(self.workspace_stack.currentIndex())
-        next_idx = next((i for i, d in enumerate(self._step_done) if not d), None)
-        sel_idx = self.nb.currentIndex()
-        self.seg_bar.apply_palette(pal, self._tier)
-        self.seg_bar.set_selected(sel_idx)
-        for i, chip in enumerate(self._step_widgets):
-            done = self._step_done[i]
-            is_next = (i == next_idx)
-            is_sel = (i == sel_idx)
-            text = f"✓ {STEP_SHORT[i]}" if done else STEP_SHORT[i]
-            if is_sel:
-                fg = pal.get("step_pill_fg", pal.get("foreground"))
-            elif done:
-                fg = pal.get("step_done_fg", pal.get("accent"))
-            elif is_next:
-                fg = pal.get("step_next_fg", pal.get("foreground"))
-            else:
-                fg = pal.get("step_idle_fg", pal.get("muted"))
-            chip.setText(text)
-            chip.setStyleSheet(qt_theme.chip_style(pal, self._tier, is_sel, fg))
-            base = STEP_TITLES[i]
-            self.nb.setTabText(i, f"✓ {base}" if done else base)
-        self._update_page_title(sel_idx, next_idx)
+        self.workspace_bar.apply_palette(self.pal, self._tier)
+        self.workspace_bar.set_selected(self.workspace_stack.currentIndex())
+        next_idx = next((i for i, done in enumerate(self._step_done) if not done), None)
+        selected = self.nb.currentIndex()
+        self.seg_bar.apply_palette(self.pal, self._tier)
+        self.seg_bar.set_selected(selected)
+        for i, button in enumerate(self._step_widgets):
+            prefix = "✓ " if self._step_done[i] else ""
+            button.setText(prefix + (STEP_SHORT[i] if self._tier == "s" else STEP_TITLES[i]))
+            button.setToolTip(STEP_TITLES[i])
+            self.nb.setTabText(i, prefix + STEP_TITLES[i])
+        self._update_page_title(selected, next_idx)
 
     def _update_page_title(self, sel_idx, next_idx):
         """页面大标题 + 状态徽标 + 步计数，随页签/步骤状态同步"""
@@ -798,7 +776,15 @@ class App(QMainWindow):
         i = sel_idx if sel_idx is not None and 0 <= sel_idx < 7 else 0
         self.page_title.setText(STEP_TITLES[i])
         pal = self.pal
-        if self._step_done[i]:
+        status = self._inventory
+        if ((i in (2, 5) and self._annotation_is_external(f"tab{i + 1}")) or
+                (i in (3, 6) and self._train_vars[f"tab{i + 1}"]["data_source"].currentData() == "external")):
+            text = "外部数据集"
+            bg, fg = pal["elevated"], pal["foreground"]
+        elif i == 2 and status.sampled:
+            text = f"已配对 {status.annotated}/{status.sampled}"
+            bg, fg = pal["elevated"], pal["foreground"]
+        elif self._step_done[i]:
             text = "✓ 已完成"
             bg, fg = pal.get("accent"), pal.get("accent_on")
         elif i == next_idx:
@@ -807,6 +793,7 @@ class App(QMainWindow):
         else:
             text = "未开始"
             bg, fg = "transparent", pal.get("muted")
+        self.page_badge.setToolTip("统计 train 和 val 中有同名标注文件的图片，开训前另行校验内容。" if i == 2 else "")
         self.page_badge.setText(text)
         self.page_badge.setStyleSheet(
             f"background: {bg}; color: {fg};"
@@ -815,7 +802,7 @@ class App(QMainWindow):
         self.page_counter.setText(f"第 {i + 1} 步 / 共 7 步")
 
     def _on_tab_changed(self, _idx):
-        self.refresh_workflow_steps()
+        self._render_steps()
 
     def _report_env(self):
         """启动时展示环境探测结果，缺失时给出明确指引"""
@@ -835,7 +822,15 @@ class App(QMainWindow):
 
     # ---------------- 基础设施 ---------------- #
 
+    def _toggle_log(self, expanded):
+        self.logbox.setVisible(expanded)
+        self.log_toggle.setText("收起日志" if expanded else "展开日志")
+        if expanded:
+            self.logbox.verticalScrollBar().setValue(self.logbox.verticalScrollBar().maximum())
+
     def log(self, msg, error=False):
+        if error:
+            self.log_toggle.setChecked(True)
         self._log_entries.append((str(msg), bool(error)))
         if len(self._log_entries) > 5000:
             del self._log_entries[:1000]
@@ -869,7 +864,6 @@ class App(QMainWindow):
                 fn(*args, **kwargs)
             except Exception:
                 pass
-        QTimer.singleShot(80, self._drain_ui)
 
     def set_busy(self, busy, stop_name=None):
         for b in self.start_buttons:
@@ -1126,10 +1120,11 @@ class App(QMainWindow):
         btn_browse = make_btn(header, "浏览…", on_click=self.browse_root)
         root_row.addWidget(btn_browse)
         context_layout.addLayout(root_row)
-        self.cb_root.lineEdit().textChanged.connect(
+        self.cb_root.currentTextChanged.connect(
             lambda *_a: self._on_root_changed())
 
-        context_layout.addLayout(self._build_step_indicator(self.training_context))
+        self.refresh_button = make_btn(header, "刷新状态", on_click=self.refresh_workflow_steps)
+        root_row.addWidget(self.refresh_button)
         hlay.addWidget(self.training_context)
         root_lay.addWidget(header)
 
@@ -1146,6 +1141,7 @@ class App(QMainWindow):
         seg_wrap.setContentsMargins(10, 2, 10, 2)
         self.seg_bar = SegmentedBar(STEP_TITLES,
                                     on_select=lambda i: self._goto_tab(i))
+        self._step_widgets = self.seg_bar._buttons
         seg_wrap.addWidget(self.seg_bar, 1)
         root_lay.addLayout(seg_wrap)
 
@@ -1184,23 +1180,32 @@ class App(QMainWindow):
                              yaml_kind="final_dataset")
 
         # —— 日志 ——
-        logf = QGroupBox("日志")
-        log_lay = QVBoxLayout(logf)
+        self.log_toggle = make_btn(training_page, "展开日志")
+        self.log_toggle.setCheckable(True)
         self.logbox = QTextEdit()
         self.logbox.setObjectName("logbox")
         self.logbox.setReadOnly(True)
-        self.logbox.setMinimumHeight(140)
-        log_lay.addWidget(self.logbox)
-        root_lay.addWidget(logf)
+        self.logbox.document().setMaximumBlockCount(5000)
+        self.logbox.setMinimumHeight(72)
+        self.logbox.setMaximumHeight(156)
+        self.logbox.hide()
+        self.log_toggle.toggled.connect(self._toggle_log)
+        root_lay.addWidget(self.logbox)
 
         # —— 进度条 + 状态栏 ——
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setFixedHeight(12)
-        root_lay.addWidget(self.progress)
+        footer = QHBoxLayout()
+        footer.setContentsMargins(10, 0, 10, 6)
         self.status_label = mk_label(central, "空闲", "status")
-        root_lay.addWidget(self.status_label)
+        self.status_label.setMinimumWidth(0)
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.status_label, 2)
+        footer.addWidget(self.progress, 1)
+        footer.addWidget(self.log_toggle)
+        root_lay.addLayout(footer)
         self._progress_mode = None  # ("epoch", cur, total) | ("raw", cur, total) | None
         self.live_page = live_page.LivePage(self)
         self.workspace_stack.addWidget(self.live_page)
@@ -1850,6 +1855,7 @@ class App(QMainWindow):
         if v.get("project_frame"):
             v["project_frame"].setVisible(not external)
         self._refresh_external_split_guard()
+        self._render_steps()
 
     def _refresh_external_split_guard(self):
         enabled = not self._annotation_is_external("tab6") and not getattr(self, "_annotation_busy", False)
@@ -2152,8 +2158,13 @@ class App(QMainWindow):
         bf.addWidget(make_btn(f, "分析训练结果…", on_click=self._view_training_analysis))
         btn_open = make_btn(f, "打开结果文件夹", on_click=self.open_result_dir)
         bf.addWidget(btn_open)
-        lay.addLayout(bf)
         lay.addStretch(1)
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.addWidget(self._wrap_scroll(f), 1)
+        bf.setContentsMargins(10, 0, 10, 4)
+        page_layout.addLayout(bf)
 
         self._train_vars[key] = {
             "data_source": data_source, "source_paths": source_paths,
@@ -2171,12 +2182,13 @@ class App(QMainWindow):
         for edit in source_paths.values():
             edit.textChanged.connect(lambda _s, k=key: self._invalidate_training_source(k))
         var_task.currentIndexChanged.connect(lambda _i, k=key: self._on_training_task_changed(k))
-        self.nb.addTab(self._wrap_scroll(f), title)
+        self.nb.addTab(page, title)
 
     def _on_training_source_changed(self, key):
         v = self._train_vars[key]
         v["external_frame"].setVisible(v["data_source"].currentData() == "external")
         self.refresh_yaml_labels()
+        self._render_steps()
 
     def _invalidate_training_source(self, key):
         self._train_vars[key]["source_status"].setText(
@@ -2455,7 +2467,9 @@ class App(QMainWindow):
                 v["yaml"].setText(path + f"\n开训时生成{task}专用副本，原标注保留")
 
     def _on_root_changed(self):
-        """项目根目录变更：刷新派生路径显示与数量预览"""
+        """路径改变时立即清除旧统计，后台更新新项目。"""
+        self._inventory = WorkflowStatus()
+        self._step_done = list(self._inventory.done)
         self.refresh_yaml_labels()
         self._update_preview2()
         self._update_preview6()
@@ -2464,11 +2478,10 @@ class App(QMainWindow):
     # —— 数量实时预览 ——
 
     def _update_preview2(self, *_a):
-        root = self.p_root()
-        if not root or not os.path.isdir(os.path.join(root, "images_all")):
+        n = self._inventory.remaining
+        if not n:
             self.lb_preview2.setText("（完成抽帧后自动显示预计抽取数量）")
             return
-        n = len(core.list_images(os.path.join(root, "images_all")))
         sample = float(self.sp_sample.value())
         inner = float(self.sp_inner.value())
         s = max(1, int(n * sample))
@@ -2478,22 +2491,18 @@ class App(QMainWindow):
             f"（train {t} / val {s - t}，剩余 {n - s} 张留待预测）")
 
     def _update_preview6(self, *_a):
-        root = self.p_root()
-        if not root:
-            self.lb_preview6.setText("")
+        status = self._inventory
+        if not status.remaining:
+            self.lb_preview6.clear()
             return
-        imgs = os.path.join(root, "images_all")
-        lbls = os.path.join(root, "rest_labels")
-        n = len(core.list_images(imgs)) if os.path.isdir(imgs) else 0
-        pairs, missing = ([], [])
-        if n:
-            pairs, missing = core.pair_images_labels(imgs, lbls)
-        rt, rv = float(self.sp_rtrain.value()), float(self.sp_rval.value())
-        total = len(pairs)
-        tr, va = int(total * rt), int(total * rv)
-        self.lb_preview6.setText(
-            f"当前配对 {total} 对 / 缺标签 {len(missing)} 张 → "
-            f"预计 train {tr} / val {va} / test {total - tr - va}")
+        try:
+            counts = core.split_counts(status.paired, status.remaining - status.paired,
+                                       self.sp_rtrain.value(), self.sp_rval.value(),
+                                       self.ck_empty_bg.isChecked())
+            text = f"预计划分 · {counts.summary()}"
+        except core.JobError as exc:
+            text = str(exc)
+        self.lb_preview6.setText(text)
 
     def on_train(self, key):
         if self._light_busy or self.runner.is_running:
@@ -2850,7 +2859,7 @@ class App(QMainWindow):
         tip = ("说明：按权重类型自动预测检测框或 SEG 轮廓，txt 自动回填到 "
                "<项目根>/rest_labels/。每次预测使用新输出目录。\n"
                "之后进入步骤⑥用所选软件微调；多边形请用 Labelme。"
-               "注意：没检出目标的图片不会有 txt，最终划分时将被跳过。")
+               "注意：没检出目标的图片不会有 txt，最终划分时默认跳过。")
         lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
         lay.addStretch(1)
         self.nb.addTab(self._wrap_scroll(f), STEP_TITLES[4])
@@ -3060,7 +3069,7 @@ class App(QMainWindow):
         g2.addLayout(row)
 
         bg_row = QHBoxLayout()
-        self.ck_empty_bg = QCheckBox("无检出图片当背景图纳入（生成空标签）")
+        self.ck_empty_bg = QCheckBox("缺标签图片当背景图纳入（仅副本生成空标签）")
         bg_row.addWidget(self.ck_empty_bg)
         bg_row.addWidget(mk_label(
             lf2, "⚠ 风险: 若图中实际有目标但漏检，会被教成背景", "warn"))
@@ -3085,6 +3094,7 @@ class App(QMainWindow):
         lay.addWidget(self.lb_preview6)
         self.sp_rtrain.valueChanged.connect(self._update_preview6)
         self.sp_rval.valueChanged.connect(self._update_preview6)
+        self.ck_empty_bg.toggled.connect(self._update_preview6)
 
         bf = QHBoxLayout()
         self.btn_split = make_btn(f, "执行最终划分 ▶", "primary",
@@ -3098,7 +3108,7 @@ class App(QMainWindow):
 
         tip = ("说明：将 images_all + rest_labels 的配对样本复制划分为 "
                "<项目根>/final_dataset/{images,labels}/{train,val,test}。\n"
-               "无标签的图片将被跳过并列出清单；比例之和必须 ≤ 100%。"
+               "缺标签图片默认跳过，勾选背景图后仅在输出目录补空标签；比例之和必须 ≤ 100%。"
                "完成后进入步骤⑦二次训练。")
         lay.addWidget(mk_label(f, tip, "muted", word_wrap=True))
         lay.addStretch(1)
@@ -3136,94 +3146,83 @@ class App(QMainWindow):
             return
         imgs = os.path.join(root, "images_all")
         lbls = os.path.join(root, "rest_labels")
-        out = os.path.join(root, "final_dataset")
-        try:
-            names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
-            annotation_io.sync_yolo_labels(imgs, lbls, names)
-        except annotation_io.AnnotationError as exc:
-            msg_error(self, "标注无法读取", str(exc))
+        rt, rv = self.sp_rtrain.value(), self.sp_rval.value()
+        empty_bg = self.ck_empty_bg.isChecked()
+        warn_ratio = self.sp_empty_warn.value()
+        if rt + rv > 1.0 + 1e-9:
+            msg_error(self, "比例错误", "train 和 val 比例之和不能超过 100%。")
             return
-        rt, rv = float(self.sp_rtrain.value()), float(self.sp_rval.value())
-        if rt <= 0 or rv <= 0 or rt + rv > 1.0 + 1e-9:
-            msg_error(
-                self, "错误",
-                f"比例非法: train={rt:g} val={rv:g} test={1 - rt - rv:g}，"
-                "两项都必须大于0且总和不超过100%")
-            return
-        pairs, missing = ([], [])
-        if os.path.isdir(imgs):
-            pairs, missing = core.pair_images_labels(imgs, lbls)
-        if not pairs:
-            msg_error(self, "错误", f"没有『图片+标签』配对:\n{imgs}\n\n"
-                                    "请先完成步骤⑤预测得到 rest_labels")
-            return
-        # —— 标注质量防呆：划分前重算 stats ——
-        empty_bg = bool(self.ck_empty_bg.isChecked())
-        warn_ratio = min(0.95, max(0.05, float(self.sp_empty_warn.value())))
-        try:
-            q = core.analyze_label_quality(imgs, lbls)
-        except Exception as e:
-            q = None
-            self.log(f"[警告] 划分前质量统计失败: {e}", error=True)
-        if q:
-            self._last_label_stats = q
-            self.log(
-                f"划分前质量: 图 {q['n_images']} 有框 {q['n_with_box']} "
-                f"空 {q['n_empty_label']} 缺 {q['n_missing_label']} "
-                f"比例 {q['empty_ratio']*100:.1f}% (阈值 {warn_ratio*100:.0f}%)")
-            if q["n_images"] > 0 and q["n_with_box"] == 0 and not empty_bg:
-                msg_error(
-                    self, "无法划分",
-                    f"没有任何带有效框的标签（有框=0，空+缺={q['n_empty_label']+q['n_missing_label']}）。\n"
-                    f"请先步骤⑤预测/步骤⑥微调补齐标签；\n"
-                    f"若确需全背景数据集，请勾选『无检出图片当背景图纳入』。")
-                self.log("✘ 已拒绝划分：无有效框且未勾选 empty_bg", error=True)
+        self._light_busy = True
+        self.set_busy(True)
+        self.status_label.setText("正在核对标注及划分数量…")
+
+        def check():
+            try:
+                names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
+                annotation_io.sync_yolo_labels(imgs, lbls, names)
+                stats = core.analyze_label_quality(imgs, lbls)
+                missing = stats["n_missing_label"]
+                paired = stats["n_images"] - missing
+                if not paired:
+                    raise core.JobError("没有图片与标签配对，请先完成预测或微调。")
+                counts = core.split_counts(paired, missing, rt, rv, empty_bg)
+            except Exception as exc:
+                self._call_ui(self._split_check_failed, str(exc))
                 return
-            if q["n_images"] > 0 and q["empty_ratio"] >= warn_ratio:
-                if not msg_okcancel(
-                        self, "标签质量警告",
-                        f"空+缺标签比例 {q['empty_ratio']*100:.1f}% "
-                        f"≥ 阈值 {warn_ratio*100:.0f}%\n\n"
-                        f"图片 {q['n_images']} ｜ 有框 {q['n_with_box']} ｜ "
-                        f"空标签 {q['n_empty_label']} ｜ 缺标签 {q['n_missing_label']}\n\n"
-                        f"继续划分可能把大量漏检图当作背景/跳过，污染训练集。\n"
-                        f"取消 = 返回预测/微调；确定 = 仍要划分\n"
-                        f"（empty_bg={'开' if empty_bg else '关'}）"):
-                    self.log("✘ 用户取消划分：标签质量未达阈值")
-                    return
-        total = len(pairs)
-        tr = int(total * rt)
-        va = int(total * rv)
-        te = total - tr - va
-        if not msg_yesno(
-                self, "确认划分",
-                f"共 {total} 个有效配对，将【复制】划分为:\n"
-                f"  train {tr} / val {va} / test {te}\n"
-                f"  另有 {len(missing)} 张无标签图片跳过\n"
-                f"  原件不动，输出到 final_dataset/\n\n确定执行？"):
+            self._call_ui(self._confirm_final_split, root, names, stats, counts,
+                          rt, rv, empty_bg, warn_ratio)
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def _cancel_split(self):
+        self._light_busy = False
+        self.set_busy(False)
+        self.status_label.setText("空闲")
+        self.refresh_workflow_steps()
+
+    def _split_check_failed(self, message):
+        self._cancel_split()
+        msg_error(self, "划分检查失败", message)
+
+    def _confirm_final_split(self, root, names, stats, counts, rt, rv, empty_bg, warn_ratio):
+        if self.p_root() != root or self._annotation_is_external("tab6"):
+            self._cancel_split()
+            self.log("数据来源已改变，已取消原项目划分。")
+            return
+        self._last_label_stats = stats
+        self.lb_preview6.setText(f"预计划分 · {counts.summary()}")
+        quality = (f"图片 {stats['n_images']} 张 · 有框 {stats['n_with_box']} 张 · "
+                   f"空标签 {stats['n_empty_label']} 张 · 缺标签 {stats['n_missing_label']} 张")
+        self.log(f"划分前检查 · {quality}")
+        if not stats["n_with_box"] and not empty_bg:
+            self._split_check_failed("没有任何有效框，请先预测或补齐标签。若确需全背景数据集，请勾选背景图。")
+            return
+        if stats["empty_ratio"] >= warn_ratio and not msg_okcancel(
+                self, "标签质量警告",
+                f"空和缺失标签共占 {stats['empty_ratio']:.1%}，达到警告阈值 {warn_ratio:.0%}。\n"
+                f"{quality}\n\n漏检图片可能被当成背景或跳过。确认已核对，继续划分？"):
+            self._cancel_split()
+            return
+        out = os.path.join(root, "final_dataset")
+        if not msg_yesno(self, "确认划分",
+                         f"{quality}\n{counts.summary()}\n\n"
+                         f"复制到 {out}\n新增背景标签只写入副本。确定执行？"):
+            self._cancel_split()
             return
         self.save_config_from_widgets()
         self.status_label.setText("正在最终划分…")
-        self._light_busy = True
-        self.set_busy(True)
-        self.log(f"▶ 最终划分: {imgs} + {lbls} → {out} ({rt:g}/{rv:g}/余)"
-                 + ("，无检出图当背景纳入" if empty_bg else ""))
-
-        names = core.read_classes(os.path.join(root, "dataset", "classes.txt"))
+        self.log(f"▶ 最终划分 · {counts.summary()} → {out}")
 
         def work():
             code = 0
             core.log_hook = lambda m: self._call_ui(self.log, m)
             try:
-                core.run_split(imgs, lbls, out, rt, rv, empty_bg=empty_bg,
-                               class_names=names)
-            except core.JobError as e:
-                self._call_ui(self.log, f"JOB_ERROR: {e}", error=True)
+                core.run_split(os.path.join(root, "images_all"), os.path.join(root, "rest_labels"),
+                               out, rt, rv, empty_bg=empty_bg, class_names=names,
+                               expected_counts=counts)
+            except Exception as exc:
+                self._call_ui(self.log, f"划分失败：{exc}", error=True)
                 code = 2
-            except Exception:
-                import traceback
-                self._call_ui(self.log, traceback.format_exc(), error=True)
-                code = 1
             finally:
                 core.log_hook = None
                 self._call_ui(self._finish_light, code, "最终划分")
@@ -3365,6 +3364,10 @@ class App(QMainWindow):
                 event.ignore()
                 return
             self.runner.stop()
+        self._ui_timer.stop()
+        self._scan_timer.stop()
+        self._scan_generation += 1
+        self._scan_pending = False
         self.save_config_from_widgets()
         event.accept()
 

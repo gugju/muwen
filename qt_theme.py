@@ -562,6 +562,13 @@ QCheckBox, QRadioButton {{
     spacing: 6px;
 }}
 QCheckBox:disabled, QRadioButton:disabled {{ color: {muted}; }}
+QCheckBox::indicator:unchecked {{
+    border: 1px solid {muted};
+    border-radius: 3px;
+    background: {entry_bg};
+}}
+QCheckBox::indicator:unchecked:hover {{ border-color: {accent}; }}
+QCheckBox::indicator:unchecked:disabled {{ border-color: {border}; }}
 QGroupBox {{
     border: 1px solid {border};
     border-radius: 6px;
