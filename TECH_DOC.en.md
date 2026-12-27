@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 4.4 — Technical Documentation (English)
+# YOLO Dataset Toolkit 5.0 — Technical Documentation (English)
 
-Application version: **4.4**; document date: 2026-12-27. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **5.0**; document date: 2026-12-28. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -13,6 +13,8 @@ For deployment, maintenance, and extension. Describes the current Qt implementat
 | Traditional ML | Class-folder classification; VOC XML localization/classification; HOG + HSV + SVM | Separate classifier/localizer; not a universal recognizer |
 
 Qt widgets update on the GUI thread; heavy computation runs in the selected Python subprocess. Task launchers enforce mutual exclusion. Multi-model training queues run sequentially, not concurrently with inference or annotation.
+
+**v5.0** studio.py adds the project home, project creation, recent folders, progress and collapsible workspace navigation.
 
 ## 2. Environment and Deployment
 
@@ -222,7 +224,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 4.4 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 5.0 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

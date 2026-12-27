@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v4.4 (2026-12-27) — 统一任务管理与本地训练历史
+版本: v5.0 (2026-12-28) — 项目首页与工作区导航
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -37,6 +37,7 @@ from task_manager import TaskManager, JobRunner
 from project_store import ProjectStore
 from training_batch import TrainingBatch, comparison_rows, write_comparison
 import history_dialog
+from studio import Studio
 import qt_charts
 import qt_theme
 import annotation_dialogs
@@ -56,7 +57,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v4.4"
+APP_VERSION = "v5.0"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -247,7 +248,7 @@ class App(QMainWindow):
         super().__init__()
         self._ui_queue = queue.Queue()
         self.setWindowTitle(APP_TITLE)
-        self.resize(1040, 800)
+        self.resize(1200, 810)
         self.setMinimumSize(720, 520)
 
         self.cfg = Config(CONFIG_PATH)
@@ -295,6 +296,7 @@ class App(QMainWindow):
         self._ui_timer = QTimer(self)
         self._ui_timer.timeout.connect(self._drain_ui)
         self._ui_timer.start(80)
+        self.studio.refresh()
         self.log("欢迎使用 YOLO 数据集工具箱。请先在顶部选择项目根目录。")
         self.log("流程建议按页签顺序: 抽帧→抽取20%→标注→训练→预测→微调划分→二次训练")
         self._report_env()
@@ -336,6 +338,7 @@ class App(QMainWindow):
             self._fill_metric_cards(self._last_label_stats)
         qt_theme.try_dark_titlebar(self, qt_theme.is_dark_palette(self.theme_mode))
         self._render_steps()
+        self.studio.restyle()
         self.log(f"已切换到{self.pal['label']}主题")
 
     def on_theme_combo(self, text):
@@ -352,6 +355,7 @@ class App(QMainWindow):
 
     def _apply_win_scale(self):
         """窗口宽度换档时联动字号/圆角（小/中/大三档）"""
+        self.studio.restyle()
         tier = qt_theme.tier_for(self.width())
         if tier == self._tier:
             return
@@ -473,6 +477,7 @@ class App(QMainWindow):
 
     def _goto_tab(self, index):
         if 0 <= index < self.nb.count():
+            self._switch_workspace(0)
             self.nb.setCurrentIndex(index)
 
     def refresh_workflow_steps(self):
@@ -513,6 +518,8 @@ class App(QMainWindow):
             self._update_preview2()
             self._update_preview6()
             self._render_steps()
+            if self.studio.active == "home":
+                self.studio.refresh()
         if self._scan_pending:
             self._scan_pending = False
             self._start_scan()
@@ -520,15 +527,13 @@ class App(QMainWindow):
     def _render_steps(self):
         if not self._step_widgets:
             return
-        self.workspace_bar.apply_palette(self.pal, self._tier)
-        self.workspace_bar.set_selected(self.workspace_stack.currentIndex())
         next_idx = next((i for i, done in enumerate(self._step_done) if not done), None)
         selected = self.nb.currentIndex()
         self.seg_bar.apply_palette(self.pal, self._tier)
         self.seg_bar.set_selected(selected)
         for i, button in enumerate(self._step_widgets):
             prefix = "✓ " if self._step_done[i] else ""
-            button.setText(prefix + (STEP_SHORT[i] if self._tier == "s" else STEP_TITLES[i]))
+            button.setText(prefix + (STEP_SHORT[i] if self.width() < 1150 else STEP_TITLES[i]))
             button.setToolTip(STEP_TITLES[i])
             self.nb.setTabText(i, prefix + STEP_TITLES[i])
         self._update_page_title(selected, next_idx)
@@ -892,10 +897,6 @@ class App(QMainWindow):
         title_row.addWidget(self.cb_theme)
         hlay.addLayout(title_row)
 
-        self.workspace_bar = SegmentedBar(
-            ["训练工作流", "模型应用", "传统机器学习"], on_select=self._switch_workspace)
-        hlay.addWidget(self.workspace_bar)
-
         self.training_context = QWidget()
         context_layout = QVBoxLayout(self.training_context)
         context_layout.setContentsMargins(0, 0, 0, 0)
@@ -920,7 +921,7 @@ class App(QMainWindow):
         root_lay.addWidget(header)
 
         self.workspace_stack = QStackedWidget()
-        root_lay.addWidget(self.workspace_stack, 1)
+        shell_layout = root_lay
         training_page = QWidget()
         self.workspace_stack.addWidget(training_page)
         root_lay = QVBoxLayout(training_page)
@@ -1002,11 +1003,12 @@ class App(QMainWindow):
         self.workspace_stack.addWidget(self.live_page)
         self.classic_page = classic_page.ClassicPage(self)
         self.workspace_stack.addWidget(self.classic_page)
+        self.studio = Studio(self)
+        shell_layout.addWidget(self.studio, 1)
 
     def _switch_workspace(self, index):
         self.workspace_stack.setCurrentIndex(index)
-        self.training_context.setVisible(index == 0)
-        self.workspace_bar.set_selected(index)
+        self.studio.select(("flow", "live", "classic")[index], self.workspace_stack)
 
     def show_live_detection(self, model=""):
         self._switch_workspace(1)
@@ -1067,7 +1069,7 @@ class App(QMainWindow):
         d = QFileDialog.getExistingDirectory(self, "选择项目根目录",
                                              self.cb_root.currentText())
         if d:
-            self.cb_root.setCurrentText(os.path.normpath(d))
+            self.studio.choose(os.path.normpath(d))
 
     # ---------- 页签① 视频抽帧 ---------- #
 
@@ -2244,6 +2246,8 @@ class App(QMainWindow):
         self._inventory = WorkflowStatus()
         self._step_done = list(self._inventory.done)
         self._last_training_run = ""
+        if not self.p_root():
+            self.studio.refresh()
         self.refresh_yaml_labels()
         self._update_preview2()
         self._update_preview6()
