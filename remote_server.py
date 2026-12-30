@@ -89,7 +89,8 @@ class Service:
         self.commands = queue.Queue(maxsize=1)
         self.token = secrets.token_urlsafe(32)
         self.assets = {}
-        for file, mime in [("index.html", "text/html"), ("app.js", "text/javascript"), ("app.css", "text/css")]:
+        for file, mime in [("index.html", "text/html"), ("app.js", "text/javascript"), ("app.css", "text/css"),
+                           ("logo.svg", "image/svg+xml"), ("themes.json", "application/json")]:
             path = Path(__file__).with_name("web_console") / file
             self.assets["/" if file == "index.html" else "/" + file] = (path.read_bytes(), mime)
         self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGroupBox, 
                                QLineEdit, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from remote_server import Service
-from studio import button, label
+from studio import button, label, panel
 
 
 class Session:
@@ -93,7 +93,22 @@ class Deployment(QScrollArea):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(16)
-        layout.addWidget(label("部署与远程", "pagetitle"))
+        heading = QHBoxLayout()
+        heading.addWidget(label("部署与远程", "pagetitle"))
+        heading.addStretch()
+        self.indicator = label("服务已关闭", "badge")
+        heading.addWidget(self.indicator)
+        layout.addLayout(heading)
+        cards = QHBoxLayout()
+        self.summary = []
+        for title in ("输出格式", "模型输入", "验证设备"):
+            tile, column = panel()
+            column.addWidget(label(title))
+            value = label("", "section")
+            column.addWidget(value)
+            self.summary.append(value)
+            cards.addWidget(tile, 1)
+        layout.addLayout(cards)
         export = QGroupBox("模型部署")
         form = QVBoxLayout(export)
         form.setSpacing(12)
@@ -111,6 +126,9 @@ class Deployment(QScrollArea):
         self.size.setRange(32, 2048)
         self.size.setSingleStep(32)
         self.size.setValue(640)
+        self.size.valueChanged.connect(self.update_summary)
+        self.fmt.currentTextChanged.connect(self.update_summary)
+        self.update_summary()
         row.addWidget(label("格式"))
         row.addWidget(self.fmt)
         row.addWidget(label("输入边长"))
@@ -160,13 +178,19 @@ class Deployment(QScrollArea):
         for b in (self.copy, self.open, self.toggle):
             row.addWidget(b)
         form.addLayout(row)
-        self.status = label("服务已关闭")
+        self.status = label("服务仅监听 127.0.0.1，关闭服务后本次令牌失效。")
         self.status.setWordWrap(True)
         form.addWidget(self.status)
         layout.addWidget(remote)
         layout.addStretch()
         self.refresh_buttons()
         host.cb_root.currentTextChanged.connect(self.root_changed)
+
+    def update_summary(self):
+        self.summary[0].setText(self.fmt.currentText())
+        size = self.size.value()
+        self.summary[1].setText(f"1 × 3 × {size} × {size}")
+        self.summary[2].setText("CPU   /   FP32")
 
     def show_page(self):
         self.host.studio.select("deploy", self)
@@ -229,6 +253,7 @@ class Deployment(QScrollArea):
             w.setEnabled(not self.session)
         for w in (self.open, self.copy):
             w.setEnabled(bool(self.session))
+        self.indicator.setText("●  Web 服务运行中" if self.session else "服务已关闭")
         self.toggle.setText("关闭服务" if self.session else "开启服务")
         self.toggle.setEnabled(bool(self.session or self.profile.currentData()))
 
@@ -286,6 +311,7 @@ class Deployment(QScrollArea):
     def copy_token(self):
         if self.session:
             QApplication.clipboard().setText(self.session.service.token)
+            self.status.setText(self.session.service.url + "    ·    令牌已复制，请在浏览器中粘贴登录。")
 
     def open_web(self):
         if self.session:

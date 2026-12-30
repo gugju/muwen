@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QPainter, QPen, QColor, QPolygonF
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QSizePolicy
-from studio import label, button
+from studio import label, button, panel
 import epoch_metrics as metrics
 
 
@@ -14,6 +14,16 @@ class Plot(QWidget):
         self.host = host
         self.lines = []
         self.setMinimumHeight(120)
+        self.setMouseTracking(True)
+        self.hover = None
+
+    def mouseMoveEvent(self, event):
+        self.hover = event.position().x()
+        self.update()
+
+    def leaveEvent(self, event):
+        self.hover = None
+        self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -38,15 +48,30 @@ class Plot(QWidget):
         for epoch in sorted({1, mx, max(1, mx//2)}):
             x = 65 + (epoch-1)*width/max(1, mx-1)
             p.drawText(QRectF(x-24, height+23, 48, 27), Qt.AlignCenter, str(epoch))
-        for color, line in zip((pal["accent"], "#ee9240"), self.lines):
+        for i, line in enumerate(self.lines):
+            color = pal["compare" if i else "focus"]
             if not line:
                 continue
             path = QPolygonF([QPointF(65 + (x-1)*width/max(1, mx-1), 18 + (1-y/top)*height)
                               for x, y in line])
-            p.setPen(QPen(QColor(color), 2.5))
+            p.setPen(QPen(QColor(color), 2.5, Qt.DashLine if i else Qt.SolidLine))
             p.drawPolyline(path)
             p.setBrush(QColor(color))
             p.drawEllipse(path.last(), 3, 3)
+        if self.hover is not None and width > 0:
+            epoch = min(mx, max(1, round(1+(self.hover-65)*(mx-1)/width)))
+            x = 65 + (epoch-1)*width/max(1, mx-1)
+            p.setPen(QPen(QColor(pal["muted"]), 1, Qt.DashLine))
+            p.drawLine(QPointF(x, 18), QPointF(x, 18+height))
+            detail = [f"第 {epoch} 轮"]
+            for name, line in zip("AB", self.lines):
+                detail.extend(f"{name}  {y:.4f}" for n, y in line if n == epoch)
+            text = "    ".join(detail)
+            w = p.fontMetrics().horizontalAdvance(text)+20
+            rect = QRectF(min(x+10, self.width()-w-10), 24, w, 32)
+            p.fillRect(rect, QColor(pal["tint"]))
+            p.setPen(QColor(pal["foreground"]))
+            p.drawText(rect, Qt.AlignCenter, text)
 
 
 def combo():
@@ -76,12 +101,22 @@ class Monitor(QWidget):
         self.status = label("")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.cards = {}
+        cards = QHBoxLayout()
+        for key, text in [("map95", "A   mAP50-95"), ("map50", "A   mAP50"),
+                          ("precision", "A   精确率"), ("recall", "A   召回率")]:
+            tile, values = panel()
+            values.setContentsMargins(12, 9, 12, 9)
+            values.setSpacing(4)
+            values.addWidget(label(text))
+            self.cards[key] = label("—", "number")
+            values.addWidget(self.cards[key])
+            cards.addWidget(tile, 1)
+        layout.addLayout(cards)
         self.pick = [combo(), combo()]
         row = QHBoxLayout()
         for i, box in enumerate(self.pick):
-            name = label("A" if i == 0 else "B", "info")
-            if i:
-                name.setStyleSheet("color:#ee9240")
+            name = label("━  A" if not i else "┄  B", "info" if not i else "compare")
             row.addWidget(name)
             row.addWidget(box, 1)
             box.currentIndexChanged.connect(self.compare)
@@ -113,6 +148,7 @@ class Monitor(QWidget):
         root = self.host.p_root()
         rows = self.host._store_action(self.host.store.history, root) if root else []
         for i, box in enumerate(self.pick):
+            old = box.currentData()
             box.blockSignals(True)
             box.clear()
             box.addItem("当前训练" if not i else "不对比")
@@ -120,6 +156,8 @@ class Monitor(QWidget):
                 if row["status"] == "success":
                     title = f"{row['queued'][5:19].replace('T', ' ')}  ·  {Path(row['model']).name}  ·  {row['task']}"
                     box.addItem(title, row)
+                    if old and row["id"] == old["id"]:
+                        box.setCurrentIndex(box.count()-1)
             box.blockSignals(False)
         self.compare()
         self.update_status()
@@ -146,8 +184,12 @@ class Monitor(QWidget):
         self.diffs.setToolTip(note)
         self.diffs.setText(note[:185] + ("…" if len(note) > 185 else ""))
         self.draw()
+        self.update_status()
 
     def draw(self):
+        point = self.series[0][-1] if self.series[0] else {}
+        for field, display in self.cards.items():
+            display.setText(f"{point[field]:.4f}" if field in point else "—")
         key = self.options.currentData()
         lines = [[(r["epoch"], r[key]) for r in rows if key in r] for rows in self.series]
         self.plot.lines = lines
@@ -157,6 +199,7 @@ class Monitor(QWidget):
 
     def start(self, run):
         self.run, self.live, self.finished = run, [], False
+        self.pick[0].setCurrentIndex(0)
         self.reload()
 
     def consume(self, raw):
@@ -174,6 +217,9 @@ class Monitor(QWidget):
 
     def update_status(self):
         self.stop.setEnabled(bool(self.host._train_batch and not self.finished))
+        if self.pick[0].currentData() and (self.finished or not self.run):
+            self.status.setText("显示历史实验    ·    悬停曲线查看对应轮次")
+            return
         if not self.run:
             self.status.setText("未启动训练。可在第④或⑦步开始训练，或选择历史记录查看曲线。")
             return

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>训练控制台 · YOLO 数据集工具箱</title>
+<link rel="icon" href="/logo.svg">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
@@ -13,6 +14,7 @@
     <path d="M2 11V3h8m12 0h8v8m0 10v8h-8m-12 0H2v-8M6 22l7-8 5 3 8-9"/>
   </svg>
   <strong>YOLO <span>训练控制台</span></strong>
+  <select id="theme" aria-label="界面主题"></select>
   <button hidden id="logout">退出连接</button>
 </header>
 <main>
@@ -28,7 +30,13 @@
   <div class="heading"><h1 id="project"></h1><strong id="status" aria-live="polite"></strong></div>
   <div class="desk">
     <article>
-      <div class="caption"><span>验证集 · mAP50-95</span><span id="epoch"></span></div>
+      <div class="caption"><select id="metric" aria-label="验证集指标">
+        <option value="map95">验证集 · mAP50-95</option>
+        <option value="map50">验证集 · mAP50</option>
+        <option value="precision">验证集 · 精确率</option>
+        <option value="recall">验证集 · 召回率</option>
+      </select><span id="epoch"></span></div>
+      <div id="device"></div>
       <canvas id="curve" aria-label="最近 500 轮的 mAP50-95 曲线"></canvas>
       <div id="metrics">
         <div>mAP50-95<b id="map95"></b></div><div>mAP50<b id="map50"></b></div>

@@ -157,6 +157,9 @@ class StudioTests(unittest.TestCase):
         w.monitor.consume('{"epoch":2,"map95":0.61,"total":10,"seconds":4}')
         self.assertEqual(w.monitor.plot.lines[0], [(2, .61)])
         self.assertIn("16 秒", w.monitor.status.text())
+        self.assertEqual(w.monitor.cards["map95"].text(), "0.6100")
+        w.deployment.size.setValue(320)
+        self.assertIn("320 × 320", w.deployment.summary[1].text())
         v = w._train_vars["tab4"]
         v["preset"].activated.emit(1)
         self.assertEqual(v["epochs"].value(), 3)

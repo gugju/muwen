@@ -27,7 +27,8 @@ class RemoteTests(unittest.TestCase):
 
     def test_access(self):
         self.assertEqual(self.s.http.server_address[0], "127.0.0.1")
-        self.assertEqual(self.request("/", auth=False), 200)
+        for asset in ("/", "/themes.json", "/app.js", "/app.css", "/logo.svg"):
+            self.assertEqual(self.request(asset, auth=False), 200)
         self.assertEqual(self.request("/api/state", auth=False), 401)
         self.assertEqual(self.request("/api/state", Origin="https://example.com"), 403)
         self.assertEqual(self.request("/api/state", Host="example.com"), 403)

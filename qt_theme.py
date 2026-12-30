@@ -282,6 +282,7 @@ QLabel {{
 }}
 QLabel[kind="muted"] {{ color: {muted}; }}
 QLabel[kind="info"]   {{ color: {pal['focus']}; }}
+QLabel[kind="compare"] {{ color: {pal['compare']}; }}
 QLabel[kind="success"] {{ color: {pal['success']}; }}
 QLabel[kind="error"] {{ color: {pal['error']}; }}
 QLabel[kind="number"] {{ font: bold {page}pt "Consolas"; color: {fg}; }}

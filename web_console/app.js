@@ -7,6 +7,36 @@ const labels = {ready:"等待启动", running:"训练中", queued:"排队中", s
   detect:"目标检测", segment:"实例分割"};
 let token, state, timer, pending = false;
 
+const scheme = window.matchMedia("(prefers-color-scheme: light)");
+let themes = {};
+function applyTheme() {
+  const name = el("theme").value;
+  const resolved = name === "system" ? (scheme.matches ? "light" : "dark") : name;
+  if (!themes[resolved]) return;
+  for (const [key, color] of Object.entries(themes[resolved])) {
+    if (key !== "label") document.documentElement.style.setProperty("--"+key, color);
+  }
+  document.documentElement.style.colorScheme = ["light","paper"].includes(resolved) ? "light" : "dark";
+  plot();
+}
+async function initTheme() {
+  themes = await (await fetch("/themes.json")).json();
+  for (const [key, value] of Object.entries(themes)) el("theme").add(new Option(value.label, key));
+  el("theme").add(new Option("跟随系统","system"));
+  try {
+    const saved = localStorage.getItem("yolo-theme");
+    if (saved === "system" || Object.hasOwn(themes, saved)) el("theme").value = saved;
+  } catch {}
+  el("theme").onchange = () => {
+    applyTheme();
+    try { localStorage.setItem("yolo-theme", el("theme").value); } catch {}
+  };
+  scheme.addEventListener("change",applyTheme);
+  applyTheme();
+}
+initTheme().catch(() => { el("theme").hidden = true; });
+el("metric").onchange = plot;
+
 function plot() {
   if (!state) return;
   const canvas = el("curve");
@@ -16,12 +46,15 @@ function plot() {
   const ctx = canvas.getContext("2d");
   ctx.scale(scale, scale);
   ctx.font = "12px Consolas, monospace";
-  ctx.fillStyle = "#ffffffbf";
-  const rows = state.points.filter(row => Number.isFinite(row.map95));
+  const css = getComputedStyle(document.documentElement);
+  const key = el("metric").value;
+  canvas.setAttribute("aria-label", "最近 500 轮的" + el("metric").selectedOptions[0].text + "曲线");
+  ctx.fillStyle = css.getPropertyValue("--muted");
+  const rows = state.points.filter(row => Number.isFinite(row[key]));
   const start = rows[0]?.epoch ?? 1, end = Math.max(start + 1, rows.at(-1)?.epoch ?? 1);
   const x = epoch => 40 + (w - 58) * (epoch - start) / (end - start);
   const y = n => 12 + (h - 40) * (1 - n);
-  ctx.strokeStyle = "#ffffff38";
+  ctx.strokeStyle = css.getPropertyValue("--border");
   ctx.beginPath();
   for (let i = 0; i <= 4; i++) {
     ctx.moveTo(40, y(i/4)); ctx.lineTo(w-18, y(i/4));
@@ -40,13 +73,13 @@ function plot() {
     return;
   }
   ctx.beginPath();
-  ctx.strokeStyle = ctx.fillStyle = "#8ef2dc";
+  ctx.strokeStyle = ctx.fillStyle = css.getPropertyValue("--focus");
   ctx.lineWidth = 2.5;
-  for (const row of rows) ctx.lineTo(x(row.epoch), y(row.map95));
+  for (const row of rows) ctx.lineTo(x(row.epoch), y(row[key]));
   ctx.stroke();
   const last = rows.at(-1);
   ctx.beginPath();
-  ctx.arc(x(last.epoch), y(last.map95), 4.5, 0, Math.PI*2);
+  ctx.arc(x(last.epoch), y(last[key]), 4.5, 0, Math.PI*2);
   ctx.fill();
 }
 
@@ -61,6 +94,14 @@ function render(data) {
   put("status", !data.canStart && !data.canStop && data.status !== "stopping" ?
       "主机忙碌" : labels[data.status]);
   const last = data.points.at(-1) || {};
+  el("status").dataset.state = data.status;
+  const resources = [last.device];
+  if (Number.isFinite(last.gpu)) resources.push("GPU " + last.gpu + "%");
+  if (Number.isFinite(last.memory)) resources.push("预留显存 " + last.memory + " GiB");
+  if (last.epoch && data.status === "running" && Number.isFinite(last.seconds)) {
+    resources.push("预计剩余 " + Math.max(0, Math.round((last.total-last.epoch)*last.seconds/last.epoch)) + " 秒");
+  }
+  put("device", resources.filter(Boolean).join("   ·   "));
   put("epoch", last.epoch ? "EPOCH  " + last.epoch + " / " + last.total : "EPOCH  —");
   for (const key of ["map95","map50","precision","recall"]) put(key, number(last[key]));
   plot();
