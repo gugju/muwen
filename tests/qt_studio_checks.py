@@ -64,6 +64,29 @@ class StudioTests(unittest.TestCase):
         page.train()
         self.assertEqual(self.w.nb.currentIndex(), 3)
 
+    def test_deployment_handoff(self):
+        page = self.w.deployment
+        live = self.w.live_page
+        page.fmt.setCurrentText("TorchScript")
+        self.assertFalse(page.gpu_runtime.isEnabled())
+        self.assertIn("TorchScript", page.output.text())
+        page.fmt.setCurrentText("ONNX")
+        page.folder = str(self.root)
+        model = self.root / "model.onnx"
+        model.touch()
+        live.cb_source.setCurrentIndex(live.cb_source.findData("image"))
+        with patch.object(live, "inspect_model") as inspect:
+            page.use_exported_model()
+            inspect.assert_called_once()
+        self.assertEqual(live.ed_model.text(), str(model))
+        self.assertEqual(live.cb_source.currentData(), "video")
+        live._handle(dict(type="model", signature=dict(path=str(model), manifest="x", imgsz=320),
+                          task="detect", names={"0": "part"}))
+        self.assertTrue(live.sp_size.isReadOnly())
+        self.assertEqual(live.sp_size.value(), 320)
+        live.ed_model.clear()
+        self.assertFalse(live.sp_size.isReadOnly())
+
     def test_responsive_gallery(self):
         from PIL import Image
         src = self.root / "parts"

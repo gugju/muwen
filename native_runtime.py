@@ -13,6 +13,10 @@ from vision_backend import BIN
 EXE = BIN / "vision-runtime.exe"
 
 
+def available():
+    return EXE.is_file() and os.getenv("VISION_BACKEND", "").lower() != "python"
+
+
 def runtime_dll():
     from importlib.util import find_spec
     package = find_spec("onnxruntime")
@@ -42,7 +46,7 @@ def bundle_info(model):
 
 
 def package_runtime(bundle, gpu=False):
-    if not EXE.is_file() or os.getenv("VISION_BACKEND", "").lower() == "python":
+    if not available():
         if gpu:
             raise ValueError("GPU 部署需要先运行 build_native.ps1")
         return False
@@ -67,7 +71,7 @@ def package_runtime(bundle, gpu=False):
 
 class LiveOnnx:
     def __init__(self, signature):
-        if not EXE.is_file() or os.getenv("VISION_BACKEND", "").lower() == "python":
+        if not available():
             raise ValueError("实时 ONNX 需要启用 Rust 组件，请先运行 build_native.ps1 或改用 .pt")
         self.path = Path(signature["path"])
         info, digest = bundle_info(self.path)

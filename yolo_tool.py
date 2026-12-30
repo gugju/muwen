@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v7.8 (2026-12-31) — 原生 ONNX 推理与部署
+版本: v8.0 (2026-12-31) — Python + Rust 混合架构
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -61,7 +61,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v7.8"
+APP_VERSION = "v8.0"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -3131,6 +3131,7 @@ class App(QMainWindow):
                 else:
                     QTimer.singleShot(0, self.close)
             return
+        self.library.shutdown()
         self.deployment.shutdown()
         self._ui_timer.stop()
         self._scan_timer.stop()

@@ -1,11 +1,13 @@
 """Dataset browser for project files, external folders and snapshots."""
 from pathlib import Path
 import threading
+import time
 from PySide6.QtCore import Qt, QSize, QPoint, QTimer
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit, QListWidget,
     QListWidgetItem, QAbstractItemView, QFileDialog, QInputDialog, QMessageBox, QLabel)
 import dataset_library as library
+import vision_backend
 from studio import button, label, panel
 
 
@@ -57,12 +59,17 @@ class LibraryPage(QWidget):
         self.host = host
         self.data = None
         self.revision = self.render_id = 0
+        self._readers = []
         self.filtered = []
         self.page = 0
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
         bar = QHBoxLayout()
         bar.addWidget(label("数据集", "pagetitle"))
+        engine = label("Rust 并行扫描" if vision_backend.native else "Python 扫描", "muted")
+        engine.setToolTip("文件校验和标注查找使用 Rust 并行处理。" if vision_backend.native else
+                          "未加载原生扩展，使用 Python 扫描。")
+        bar.addWidget(engine)
         self.sources = QComboBox()
         self.sources.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.sources.setMinimumContentsLength(10)
@@ -201,6 +208,20 @@ class LibraryPage(QWidget):
         if path:
             self.populate(path)
 
+    def _read_async(self, target):
+        self._readers = [reader for reader in self._readers if reader.is_alive()]
+        reader = threading.Thread(target=target, daemon=True)
+        self._readers.append(reader)
+        reader.start()
+
+    def shutdown(self):
+        # Both background loops observe their generation before opening the next file.
+        self.revision += 1
+        self.render_id += 1
+        deadline = time.monotonic() + 2
+        for reader in self._readers:
+            reader.join(timeout=max(0, deadline - time.monotonic()))
+
     def reload(self):
         self.revision += 1
         token = self.revision
@@ -220,7 +241,7 @@ class LibraryPage(QWidget):
             except Exception as exc:
                 self.host._call_ui(self.loaded, token, None, str(exc))
 
-        threading.Thread(target=scan, daemon=True).start()
+        self._read_async(scan)
 
     def loaded(self, token, data, error):
         if token != self.revision:
@@ -292,7 +313,7 @@ class LibraryPage(QWidget):
                     continue
 
         if rows:
-            threading.Thread(target=thumbnails, daemon=True).start()
+            self._read_async(thumbnails)
 
     def show_thumb(self, token, index, image):
         if token == self.render_id:

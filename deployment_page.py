@@ -9,6 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
                                QLineEdit, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
+import native_runtime
 from remote_server import Service
 from studio import button, label, panel
 
@@ -136,19 +137,21 @@ class Deployment(QScrollArea):
         row.addStretch()
         self.open_bundle = button("打开部署包", self.open_output)
         self.open_bundle.setEnabled(False)
+        self.use_onnx = button("用于实时检测", self.use_exported_model)
+        self.use_onnx.setVisible(False)
+        row.addWidget(self.use_onnx)
         row.addWidget(self.open_bundle)
         self.cancel = button("停止导出", self.cancel_export)
         self.build = button("导出并验证", self.start_export, True)
         row.addWidget(self.cancel)
         row.addWidget(self.build)
         form.addLayout(row)
-        from native_runtime import EXE
         self.gpu_runtime = QCheckBox("附带 NVIDIA 推理组件（需 onnxruntime-gpu，目标机需 CUDA 与 cuDNN）")
-        self.gpu_runtime.setVisible(EXE.is_file())
-        self.fmt.currentTextChanged.connect(lambda text: self.gpu_runtime.setEnabled(text == "ONNX"))
+        self.gpu_runtime.setVisible(native_runtime.available())
         form.addWidget(self.gpu_runtime)
-        self.output = label("ONNX 包含独立 Windows 推理程序、模型、清单和 Python 脚本。"
-                            if EXE.is_file() else "输出模型、清单和推理脚本。构建 Rust 组件后可附带独立 ONNX 程序。")
+        self.output = label("")
+        self.fmt.currentTextChanged.connect(self.format_changed)
+        self.format_changed()
         self.output.setWordWrap(True)
         form.addWidget(self.output)
         layout.addWidget(export)
@@ -192,6 +195,16 @@ class Deployment(QScrollArea):
         self.refresh_buttons()
         host.cb_root.currentTextChanged.connect(self.root_changed)
 
+    def format_changed(self):
+        native = self.fmt.currentText() == "ONNX" and native_runtime.available()
+        self.gpu_runtime.setEnabled(native)
+        if self.fmt.currentText() == "TorchScript":
+            self.output.setText("TorchScript 部署包包含模型、清单和 Python 推理脚本。")
+        elif native:
+            self.output.setText("ONNX 部署包包含独立 Windows 推理程序、模型、清单和 Python 脚本。")
+        else:
+            self.output.setText("输出模型、清单和 Python 脚本。启用 Rust 组件后可附带独立 ONNX 程序。")
+
     def update_summary(self):
         self.summary[0].setText(self.fmt.currentText())
         size = self.size.value()
@@ -205,6 +218,7 @@ class Deployment(QScrollArea):
     def root_changed(self):
         self.shutdown()
         self.weights.clear()
+        self.use_onnx.hide()
         self.open_bundle.setEnabled(False)
         if self.host.studio.active == "deploy":
             self.reload()
@@ -253,6 +267,8 @@ class Deployment(QScrollArea):
         exporting = self.host.tasks.owner == "runner" and self.host._stop_name == "export"
         self.build.setEnabled(not self.host.tasks.busy)
         self.cancel.setEnabled(exporting)
+        self.gpu_runtime.setEnabled(not exporting and self.fmt.currentText() == "ONNX" and native_runtime.available())
+        self.use_onnx.setEnabled(not self.host.tasks.busy)
         for w in (self.fmt, self.weights, self.size):
             w.setEnabled(not exporting)
         for w in (self.profile, self.retry, self.port):
@@ -274,6 +290,7 @@ class Deployment(QScrollArea):
         if not self.host.validate_python_exe() or not self.host.set_busy(True, "export"):
             return
         self.open_bundle.setEnabled(False)
+        self.use_onnx.hide()
         self.output.setText("正在导出并使用 CPU 验证模型，请查看日志。")
         self.host.runner.start([self.host.cfg["python_exe"], str(Path(__file__).with_name("deploy_worker.py")),
                                 "--weights", str(path.resolve()), "--output", str(Path(root).resolve() / "deployments"),
@@ -290,8 +307,21 @@ class Deployment(QScrollArea):
         if not code and not stopped and self.folder:
             self.output.setText("验证通过    " + self.folder)
             self.open_bundle.setEnabled(True)
+            self.use_onnx.setVisible(native_runtime.available() and (Path(self.folder) / "model.onnx").is_file())
         else:
             self.output.setText("导出已停止" if stopped else "导出失败，请展开日志查看原因。")
+
+    def use_exported_model(self):
+        model = Path(self.folder) / "model.onnx"
+        if not model.is_file():
+            self.output.setText("导出的模型已移动，请重新选择。")
+            self.use_onnx.hide()
+            return
+        self.host.show_live_detection(str(model))
+        page = self.host.live_page
+        if page.cb_source.currentData() not in ("camera", "video"):
+            page.cb_source.setCurrentIndex(page.cb_source.findData("video"))
+        page.inspect_model()
 
     def open_output(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.folder))

@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 7.8 — Technical Documentation (English)
+# YOLO Dataset Toolkit 8.0 — Technical Documentation (English)
 
-Application version: **7.8**; document date: 2026-12-31. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **8.0**; document date: 2026-12-31. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -9,10 +9,10 @@ For deployment, maintenance, and extension. Describes the current Qt implementat
 | Workspace | Functions | Boundaries |
 |---|---|---|
 | Training workflow | Extraction, sampling, annotation, YOLO detect/SEG training, pre-labeling, refinement, splitting, second training | Preserves seven-step semantics; external datasets can train directly |
-| Model applications | Trusted local `.pt`, USB/video inference, class events, image auto-labeling, in-memory box editing | No identity tracking or network streams |
+| Model applications | Trusted local `.pt` or exported ONNX bundle, USB/video inference, class events, image auto-labeling, in-memory box editing | No identity tracking or network streams |
 | Traditional ML | Class-folder classification; VOC XML localization/classification; HOG + HSV + SVM | Separate classifier/localizer; not a universal recognizer |
 
-Qt widgets update on the GUI thread; heavy computation runs in the selected Python subprocess. Task launchers enforce mutual exclusion. Multi-model training queues run sequentially, not concurrently with inference or annotation.
+The GUI thread updates Qt widgets. Training and PT inference run in Python subprocesses. Dataset workers can load the PyO3 extension. A separate Rust process handles streaming ONNX inference. Task launchers enforce mutual exclusion. Multi-model training queues run sequentially, not concurrently with inference or annotation.
 
 **v5.0** studio.py adds the project home, project creation, recent folders, progress and collapsible workspace navigation.
 
@@ -41,6 +41,8 @@ Qt widgets update on the GUI thread; heavy computation runs in the selected Pyth
 **v7.4** Optional PyO3 backend for parallel file hashing, YOLO parsing and cached thumbnails with Python fallback.
 
 **v7.8** Rust ONNX detection and segmentation, streaming video inference, standalone Windows bundles and device benchmarks.
+
+**v8.0** Python retains Qt, training and annotation. Rust accelerates dataset inspection and runs ONNX inference. See [native guide](docs/native.md).
 
 ## 2. Environment and Deployment
 
@@ -254,7 +256,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 7.8 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 8.0 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

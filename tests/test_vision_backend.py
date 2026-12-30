@@ -43,6 +43,21 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(get().size, (32, 32))
         self.assertGreater(get().getpixel((1, 1))[2], 200)
 
+    def test_png_thumbnail_and_latest_source(self):
+        png = self.root / "sample.png"
+        Image.new("RGB", (80, 40), "blue").save(png)
+        size, small = backend.thumbnail(png, (40, 40))
+        self.assertEqual((size, small.size), ((80, 40), (40, 20)))
+        self.assertEqual(small.getpixel((1, 1)), (0, 0, 255))
+        (self.root / "classes.txt").write_text("part")
+        png.with_suffix(".txt").write_text("0 .5 .5 .2 .2")
+        png.with_suffix(".json").write_text('{"imageWidth":80,"imageHeight":40,"shapes":[]}')
+        accelerated = library.inspect(self.root)
+        with patch.object(backend, "native", None):
+            self.assertEqual(accelerated, library.inspect(self.root))
+        row = next(row for row in accelerated.samples if row.image == png)
+        self.assertEqual(row.source.suffix, ".json")
+
     def test_python_override(self):
         with patch.dict("os.environ", VISION_BACKEND="python"):
             self.assertIsNone(backend._load())

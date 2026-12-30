@@ -1,4 +1,4 @@
-# 部署与远程训练 · v7.0
+# 部署与远程训练 · v8.0
 
 从左侧「部署与远程」进入。两项功能可以单独使用。模型转换和训练均在第③步指定的训练 Python 中执行，桌面进程只负责控制任务和显示结果。
 
@@ -15,7 +15,9 @@
 python -m pip install -r requirements-onnx.txt
 ~~~
 
-将整个部署包复制到目标机，使用装有 Ultralytics、PyTorch 及相应运行时的 Python 3.11。在包目录执行以下命令，将图片路径替换为自己的文件。
+启用 Rust 组件时，ONNX 部署包还包括 Windows 独立程序。可点「用于实时检测」导入桌面，或直接在部署包内执行 `.\vision-runtime.exe D:\images\sample.jpg`。构建、CPU 与 NVIDIA 运行环境及限制见[混合架构说明](native.md)。
+
+若采用 Python 脚本，将整个部署包复制到目标机，使用装有 Ultralytics、PyTorch 及相应运行时的 Python 3.11。在包目录执行以下命令，将图片路径替换为自己的文件。
 
 ~~~powershell
 python predict.py "D:\samples\part.jpg"
