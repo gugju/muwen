@@ -38,7 +38,7 @@ def verify(path, size):
 
 
 @offline_job
-def export(weights, output, fmt, size):
+def export(weights, output, fmt, size, gpu=False):
     import torch
     from ultralytics import YOLO, __version__
     source = Path(local_model_path(weights))
@@ -77,6 +77,10 @@ def export(weights, output, fmt, size):
         (bundle / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf8")
         shutil.copyfile(Path(__file__).with_name("deploy_predict.py"), bundle / "predict.py")
+        if fmt == "onnx":
+            from native_runtime import package_runtime
+            if package_runtime(bundle, gpu):
+                print("Rust ONNX Runtime 已完成启动验证", flush=True)
         bundle.rename(parent / name)
     return parent / name
 
@@ -87,9 +91,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True)
     parser.add_argument("--format", choices=["onnx", "torchscript"], required=True)
     parser.add_argument("--imgsz", type=int, default=640)
+    parser.add_argument("--gpu-runtime", action="store_true")
     args = parser.parse_args()
     try:
-        print("SAVE_DIR:", export(args.weights, args.output, args.format, args.imgsz), flush=True)
+        print("SAVE_DIR:", export(args.weights, args.output, args.format, args.imgsz, args.gpu_runtime), flush=True)
     except Exception as exc:
         print(f"JOB_ERROR: 导出失败，{exc}", flush=True)
         raise SystemExit(1)

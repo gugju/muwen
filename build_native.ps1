@@ -11,6 +11,10 @@ try {
     }
     $dest = Join-Path $PSScriptRoot "native-bin"
     New-Item -ItemType Directory -Force $dest | Out-Null
+    cargo build --manifest-path rust/Cargo.toml --locked --release -p vision-runtime
+    if ($LASTEXITCODE) { throw "Rust runtime build failed" }
+    $target = (cargo metadata --manifest-path rust/Cargo.toml --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+    Copy-Item -LiteralPath (Join-Path $target "release/vision-runtime.exe") -Destination $dest -Force
     maturin build --release --locked -m rust/python-bindings/Cargo.toml -i $env:PYO3_PYTHON --out $dest
     if ($LASTEXITCODE) { throw "maturin build failed" }
     @'

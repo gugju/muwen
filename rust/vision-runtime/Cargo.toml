@@ -1,0 +1,12 @@
+[package]
+name = "vision-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vision-core = { path = "../vision-core" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp"] }
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std","load-dynamic","ndarray","cuda","tensorrt"] }
+anyhow = "1"
+serde = {version="1",features=["derive"]}
+serde_json = "1"

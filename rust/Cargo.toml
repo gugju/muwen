@@ -1,5 +1,5 @@
 [workspace]
-members = ["python-bindings","vision-core"]
+members = ["python-bindings","vision-core","vision-runtime"]
 resolver = "2"
 
 [workspace.package]

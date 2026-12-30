@@ -16,6 +16,8 @@ from annotation_io import IMAGE_EXTS, Shape, annotation_text, images_in
 def validate_options(options):
     from live_worker import model_signature
     signature = model_signature(options.get("model", ""))
+    if "manifest" in signature:
+        raise ValueError("ONNX 支持视频与摄像头，图片自动标注请选择 .pt 权重")
     if options.get("expected_signature") and signature != options["expected_signature"]:
         raise ValueError("模型文件已改变，请重新读取模型类别")
     source = Path(options.get("image_source", "")).resolve()

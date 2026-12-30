@@ -6,7 +6,7 @@ import secrets
 
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
                                QLineEdit, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from remote_server import Service
@@ -142,7 +142,13 @@ class Deployment(QScrollArea):
         row.addWidget(self.cancel)
         row.addWidget(self.build)
         form.addLayout(row)
-        self.output = label("输出至项目 deployments 目录，包含模型、清单和推理脚本。ONNX 需安装 onnx 和 onnxruntime。")
+        from native_runtime import EXE
+        self.gpu_runtime = QCheckBox("附带 NVIDIA 推理组件（需 onnxruntime-gpu，目标机需 CUDA 与 cuDNN）")
+        self.gpu_runtime.setVisible(EXE.is_file())
+        self.fmt.currentTextChanged.connect(lambda text: self.gpu_runtime.setEnabled(text == "ONNX"))
+        form.addWidget(self.gpu_runtime)
+        self.output = label("ONNX 包含独立 Windows 推理程序、模型、清单和 Python 脚本。"
+                            if EXE.is_file() else "输出模型、清单和推理脚本。构建 Rust 组件后可附带独立 ONNX 程序。")
         self.output.setWordWrap(True)
         form.addWidget(self.output)
         layout.addWidget(export)
@@ -271,7 +277,8 @@ class Deployment(QScrollArea):
         self.output.setText("正在导出并使用 CPU 验证模型，请查看日志。")
         self.host.runner.start([self.host.cfg["python_exe"], str(Path(__file__).with_name("deploy_worker.py")),
                                 "--weights", str(path.resolve()), "--output", str(Path(root).resolve() / "deployments"),
-                                "--format", self.fmt.currentText().lower(), "--imgsz", str(self.size.value())],
+                                "--format", self.fmt.currentText().lower(), "--imgsz", str(self.size.value()),
+                                *(["--gpu-runtime"] if self.gpu_runtime.isChecked() and self.fmt.currentText() == "ONNX" else [])],
                                desc="导出模型")
 
     def cancel_export(self):

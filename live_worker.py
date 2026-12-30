@@ -82,10 +82,15 @@ def listen_for_stop(fd, stop, done):
 
 def model_signature(path):
     path = Path(path).resolve()
-    if path.suffix.lower() != ".pt" or not path.is_file():
-        raise ValueError("请选择本地可信来源的 .pt 模型文件；不会自动下载模型")
+    if path.suffix.lower() not in (".pt", ".onnx") or not path.is_file():
+        raise ValueError("请选择本地可信来源的 .pt 或部署包中的 model.onnx")
+    extra = {}
+    if path.suffix.lower() == ".onnx":
+        from native_runtime import bundle_info
+        info, extra["manifest"] = bundle_info(path)
+        extra["imgsz"] = info["input"][-1]
     stat = path.stat()
-    return {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    return {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, **extra}
 
 
 def validate_options(options):
@@ -109,6 +114,8 @@ def validate_options(options):
     size = options.get("imgsz", 640)
     if isinstance(size, bool) or not isinstance(size, int) or not 32 <= size <= 2048:
         raise ValueError("推理尺寸必须是 32–2048 的整数")
+    if signature.get("imgsz", size) != size:
+        raise ValueError(f"ONNX 输入边长固定为 {signature['imgsz']}，请重新读取模型类别")
     cooldown = options.get("cooldown", 10.0)
     if isinstance(cooldown, bool) or not isinstance(cooldown, (int, float)) or not math.isfinite(cooldown) or cooldown < 0:
         raise ValueError("事件间隔必须为非负秒数")
@@ -222,10 +229,13 @@ def run_detection(model, options, metadata, stop, *, capture=None, publish=emit)
             kwargs = dict(conf=options["conf"], imgsz=options["imgsz"], verbose=False, save=False)
             if options.get("device", "").strip():
                 kwargs["device"] = options["device"].strip()
-            results = model.predict(frame, **kwargs)
+            if "manifest" in signature:
+                detections = model.detect(frame)
+            else:
+                results = model.predict(frame, **kwargs)
+                detections = detections_from_result(results[0])
             if stop.is_set():
                 break
-            detections = detections_from_result(results[0])
             counts = frame_counts(detections, metadata["names"])
             canvas = annotate(frame, detections, selected)
             triggered = rule.update(counts, clock)
@@ -281,25 +291,38 @@ def main():
         os.environ["XDG_CACHE_HOME"] = temp
         try:
             signature = model_signature(options.get("model", ""))
-            from task_jobs import offline_job
-            from ultralytics import YOLO
             if args.mode in ("run", "annotate"):
                 listener = threading.Thread(target=listen_for_stop,
                                             args=(sys.stdin.fileno(), stop, listener_done), daemon=True)
                 listener.start()
 
-            @offline_job
             def execute():
-                model = YOLO(signature["path"])
+                if "manifest" in signature:
+                    from native_runtime import LiveOnnx
+                    model = LiveOnnx(signature)
+                else:
+                    from ultralytics import YOLO
+                    model = YOLO(signature["path"])
                 metadata = describe_model(model, signature)
                 emit("model", **metadata)
                 if args.mode == "run":
-                    run_detection(model, options, metadata, stop)
+                    if "manifest" in signature:
+                        model.start(options)
+                        try:
+                            run_detection(model, options, metadata, stop)
+                        finally:
+                            model.close()
+                    else:
+                        run_detection(model, options, metadata, stop)
                 elif args.mode == "annotate":
                     from image_annotations import run_annotation
                     run_annotation(model, options, metadata, stop, publish=emit)
 
-            execute()
+            if "manifest" in signature:
+                execute()
+            else:
+                from task_jobs import offline_job
+                offline_job(execute)()
         except Exception as exc:
             emit("error", message=str(exc))
             return 2

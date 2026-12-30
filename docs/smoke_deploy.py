@@ -36,6 +36,14 @@ for name in ("yolo11", "yolo11-seg"):
                 bundle, = out.iterdir()
                 info = json.loads((bundle/"manifest.json").read_text("utf8"))
                 assert info["task"] == task and info["outputs"] and info["format"] == fmt
+                exe = bundle / "vision-runtime.exe"
+                if fmt == "onnx" and (REPO / "native-bin" / exe.name).exists() and env.get("VISION_BACKEND") != "python":
+                    assert exe.is_file()
+                    subprocess.run([exe, root / "sample.jpg"], check=True, timeout=90,
+                                   env=dict(env, PATH=os.environ["SystemRoot"] + "/System32"), cwd=root)
+                    result, = (bundle / "predictions").rglob("results.json")
+                    assert json.loads(result.read_text("utf8"))["device"] == "cpu"
+                    assert result.with_name("preview.png").is_file()
                 run(bundle/"predict.py", root/"sample.jpg")
                 assert list((bundle/"predictions").rglob("sample.jpg"))
                 print("PASS", task, fmt, info["outputs"], flush=True)

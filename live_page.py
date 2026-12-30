@@ -119,7 +119,7 @@ class LivePage(QWidget):
         self.model_group = model_group
         form = QFormLayout(model_group)
         self.ed_model = QLineEdit()
-        self.ed_model.setPlaceholderText("本地 .pt / best.pt")
+        self.ed_model.setPlaceholderText("本地 .pt / model.onnx")
         self.ed_model.textChanged.connect(self._invalidate_model)
         model_row = QWidget()
         row = QHBoxLayout(model_row)
@@ -488,7 +488,7 @@ class LivePage(QWidget):
             self._show_error(str(exc), auxiliary=True)
 
     def _choose_model(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择可信模型", self.ed_model.text(), "YOLO 权重 (*.pt)")
+        path, _ = QFileDialog.getOpenFileName(self, "选择可信模型", self.ed_model.text(), "YOLO 权重 (*.pt *.onnx)")
         if path:
             self.ed_model.setText(path)
 
@@ -511,6 +511,7 @@ class LivePage(QWidget):
             self._loaded_image_classes = self._selected_image_classes()
             self._saved_image_model = self.metadata["signature"]["path"]
         self.metadata = None
+        self.sp_size.setReadOnly(False)
         self.count_keys = []
         self.class_list.clear()
         self.image_classes.clear()
@@ -584,8 +585,8 @@ class LivePage(QWidget):
             self.mode = "inspect"
             self._invalidate_model()
             model = self.ed_model.text().strip()
-            if not Path(model).is_file() or Path(model).suffix.lower() != ".pt":
-                raise ValueError("请选择本地 .pt 模型文件")
+            if not Path(model).is_file() or Path(model).suffix.lower() not in (".pt", ".onnx"):
+                raise ValueError("请选择 .pt 或部署包内的 model.onnx")
             self._launch("inspect", dict(model=model))
         except Exception as exc:
             self._show_error(str(exc))
@@ -776,6 +777,10 @@ class LivePage(QWidget):
                     or not isinstance(signature, dict) or not isinstance(signature.get("path"), str)):
                 raise ValueError("模型类别/任务信息无效")
             self.metadata = metadata
+            self.sp_size.setReadOnly("manifest" in signature)
+            if "manifest" in signature:
+                self.sp_size.setValue(signature["imgsz"])
+            engine = "Rust ONNX · 默认 CPU，填 0 使用 GPU" if "manifest" in signature else Path(self.loaded_python).parent.name
             self.class_list.clear()
             self.image_classes.clear()
             names = self.metadata["names"]
@@ -796,7 +801,7 @@ class LivePage(QWidget):
                     self._loaded_image_classes if same_image_model else None)
                 image_item.setCheckState(Qt.Checked if image_selection is None or int(key) in image_selection else Qt.Unchecked)
                 self.image_classes.addItem(image_item)
-            self.model_info.setText(f'{"检测" if data["task"] == "detect" else "SEG（按目标框计数）"} · {len(names)} 类\n{Path(self.loaded_python).parent.name}')
+            self.model_info.setText(f'{"检测" if data["task"] == "detect" else "SEG（按目标框计数）"} · {len(names)} 类\n{engine}')
             self.counts.setRowCount(len(names))
             self.count_keys = sorted(names, key=int)
             for row, key in enumerate(self.count_keys):
