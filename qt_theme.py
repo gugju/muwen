@@ -364,7 +364,7 @@ QPushButton[kind="danger"]:disabled {{
 }}
 QPushButton#qa {{
     padding: 0;
-    border-radius: 21px;
+    border-radius: 6px;
 }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {{
     background: {entry_bg};
@@ -587,14 +587,14 @@ def chip_style(pal: dict, tier: str, selected: bool, fg: str) -> str:
 
 
 def seg_style(pal: dict, tier: str, selected: bool) -> str:
-    """分段条单段样式：当前项 = 通栏高度的方块色块（直角，非胶囊）。"""
+    """Step highlight independent of the primary action."""
     f = TIER_FONTS.get(tier, TIER_FONTS["m"])
     bg = pal["tab_selected_bg"] if selected else "transparent"
     fg = pal["tab_selected_fg"] if selected else pal["tab_fg"]
     hover = bg if selected else pal["elevated"]
     return (
         f"QPushButton {{ background: {bg}; color: {fg}; border: none;"
-        f" border-radius: 1px; padding: 7px 10px; font-size: {f['base']}pt; }}"
+        f" border-radius: 6px; padding: 8px 4px; font-size: {f['base']}pt; }}"
         f"QPushButton:hover {{ background: {hover}; }}"
     )
 

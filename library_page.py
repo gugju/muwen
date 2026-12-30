@@ -1,12 +1,52 @@
 """Dataset browser for project files, external folders and snapshots."""
 from pathlib import Path
 import threading
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QPoint, QTimer
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit, QListWidget,
     QListWidgetItem, QAbstractItemView, QFileDialog, QInputDialog, QMessageBox, QLabel)
 import dataset_library as library
-from studio import button, label
+from studio import button, label, panel
+
+
+class Gallery(QListWidget):
+    """Keep Qt keyboard and range selection, arrange variable-height tiles by shortest column."""
+    def __init__(self):
+        super().__init__()
+        self.setViewMode(QListWidget.IconMode)
+        self.setMovement(QListWidget.Free)
+        self.setDragDropMode(QAbstractItemView.NoDragDrop)
+        self.setDragEnabled(False)
+        self.setAcceptDrops(False)
+        self.setResizeMode(QListWidget.Fixed)
+        self.setIconSize(QSize(178, 214))
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        self.reflow = QTimer(self)
+        self.reflow.setSingleShot(True)
+        self.reflow.timeout.connect(self.arrange)
+        self.itemChanged.connect(lambda _: self.reflow.start(20))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "reflow"):
+            self.reflow.start(20)
+
+    def arrange(self):
+        width = self.viewport().width()
+        count = max(1, width // 196)
+        heights = [8] * count
+        self.doItemsLayout()
+        for i in range(self.count()):
+            item = self.item(i)
+            column = min(range(count), key=heights.__getitem__)
+            left = int((column + .5)*width/count - item.sizeHint().width()/2)
+            self.setPositionForIndex(QPoint(max(0, left), heights[column]), self.indexFromItem(item))
+            heights[column] += item.sizeHint().height()+10
+        self.verticalScrollBar().setRange(0, max(0, max(heights)-self.viewport().height()))
+        self.viewport().update()
+
 
 
 class LibraryPage(QWidget):
@@ -49,17 +89,32 @@ class LibraryPage(QWidget):
             box.currentIndexChanged.connect(self.refresh)
         self.search.textChanged.connect(self.refresh)
         layout.addLayout(filters)
-        self.grid = QListWidget()
-        self.grid.setViewMode(QListWidget.IconMode)
-        self.grid.setResizeMode(QListWidget.Adjust)
-        self.grid.setMovement(QListWidget.Static)
-        self.grid.setIconSize(QSize(176, 110))
-        self.grid.setGridSize(QSize(200, 176))
+        content = QHBoxLayout()
+        self.grid = Gallery()
         self.grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.grid.itemDoubleClicked.connect(self.preview)
-        layout.addWidget(self.grid, 1)
+        self.grid.itemSelectionChanged.connect(self.describe)
+        self.grid.currentItemChanged.connect(self.describe)
+        content.addWidget(self.grid, 1)
+        self.inspector, details = panel()
+        self.inspector.setFixedWidth(214)
+        details.addWidget(label("样本属性", "section"))
+        self.filename = label("选择图片查看属性", "info")
+        self.filename.setWordWrap(True)
+        details.addWidget(self.filename)
+        self.metadata = label("")
+        self.metadata.setWordWrap(True)
+        details.addWidget(self.metadata)
+        details.addStretch()
+        self.selected = label("")
+        details.addWidget(self.selected)
+        details.addWidget(button("全选本页", self.grid.selectAll))
+        details.addWidget(button("取消选择", self.grid.clearSelection))
+        content.addWidget(self.inspector)
+        layout.addLayout(content, 1)
         nav = QHBoxLayout()
         self.status = label("")
+        self.status.setWordWrap(True)
         nav.addWidget(self.status, 1)
         self.back = button("上一页", lambda: self.move(-1))
         self.next = button("下一页", lambda: self.move(1))
@@ -76,6 +131,27 @@ class LibraryPage(QWidget):
         layout.addLayout(self.actions)
         self.sources.activated.connect(self.reload)
         host.cb_root.currentTextChanged.connect(self.invalidate)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.inspector.setVisible(self.width() >= 860)
+
+    def describe(self):
+        items = self.grid.selectedItems()
+        self.selected.setText(f"已选 {len(items)} 张    ·    共 {sum(len(i.data(Qt.UserRole).shapes) for i in items)} 个目标")
+        item = self.grid.currentItem()
+        if not item:
+            self.filename.setText("选择图片查看属性")
+            self.metadata.clear()
+            return
+        row = item.data(Qt.UserRole)
+        self.filename.setText(row.image.name)
+        score = f"{row.score:.1%}" if row.score is not None else "无"
+        state = "已复核" if row.reviewed else "待复核"
+        names = "、".join(dict.fromkeys(s.label for s in row.shapes))
+        self.metadata.setText(row.problem or
+            f"{row.split or '未划分'}    ·    {row.state}\n\n{state}    ·    {len(row.shapes)} 个目标\n"
+            f"最低置信度    {score}\n\n{names[:55]}" + ("\n\n发现重复图像" if row.duplicate else ""))
 
     def invalidate(self):
         self.revision += 1
@@ -188,6 +264,7 @@ class LibraryPage(QWidget):
         self.render_id += 1
         token = self.render_id
         self.grid.clear()
+        self.describe()
         start = self.page * self.PAGE
         rows = self.filtered[start:start + self.PAGE]
         self.back.setEnabled(start > 0)
@@ -199,14 +276,16 @@ class LibraryPage(QWidget):
                 item.setText(item.text() + f" · {row.score:.0%}")
             item.setData(Qt.UserRole, row)
             item.setToolTip(row.problem or str(row.image))
+            item.setSizeHint(QSize(190, 172))
             self.grid.addItem(item)
+        self.grid.reflow.start(20)
 
         def thumbnails():
             for i, row in enumerate(rows):
                 if token != self.render_id:
                     break
                 try:
-                    im = library.preview(row)
+                    im = library.preview(row, (178, 214))
                     q = QImage(im.tobytes(), im.width, im.height, im.width*3, QImage.Format_RGB888).copy()
                     self.host._call_ui(self.show_thumb, token, i, q)
                 except (OSError, ValueError):
@@ -217,7 +296,9 @@ class LibraryPage(QWidget):
 
     def show_thumb(self, token, index, image):
         if token == self.render_id:
-            self.grid.item(index).setIcon(QIcon(QPixmap.fromImage(image)))
+            item = self.grid.item(index)
+            item.setSizeHint(QSize(190, image.height()+64))
+            item.setIcon(QIcon(QPixmap.fromImage(image)))
 
     def preview(self, item):
         row = item.data(Qt.UserRole)

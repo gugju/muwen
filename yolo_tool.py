@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v6.2 (2026-12-30) — 项目工作台与全局日志
+版本: v6.3 (2026-12-30) — 工作流与数据集浏览
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -24,7 +24,7 @@ import subprocess
 import sys
 import threading
 
-from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
@@ -61,7 +61,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v6.2"
+APP_VERSION = "v6.3"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -182,20 +182,6 @@ def msg_okcancel(parent, title, text):
 # ================================================================ #
 # 分段选择器式页签条（Segmented Control）
 # ================================================================ #
-
-class QaButton(QPushButton):
-    """快捷操作按钮：发出悬停进/出信号（弹性展开用）。"""
-    entered = Signal()
-    left = Signal()
-
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        self.entered.emit()
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        self.left.emit()
-
 
 class SegmentedBar(QFrame):
     """圆角胶囊容器 + 当前项亮色胶囊，点击任意分段直接切换。"""
@@ -357,6 +343,7 @@ class App(QMainWindow):
         qt_theme.try_dark_titlebar(self, qt_theme.is_dark_palette(self.theme_mode))
         self._render_steps()
         self.studio.restyle()
+        self.library.grid.reflow.start(30)
         self.log(f"已切换到{self.pal['label']}主题")
 
     def on_theme_combo(self, text):
@@ -381,27 +368,17 @@ class App(QMainWindow):
         self.setStyleSheet(qt_theme.build_qss(self.pal, tier))
         self._render_steps()
 
-    # ---------------- 快捷操作列（Quick Actions，方案06） ---------------- #
-
     def _build_quick_actions(self):
-        """内容区左侧圆形图标按钮列：常用动作一键直达。
-
-        悬停弹性展开（方案02 Expanding Tab）：默认只留图标，
-        悬停时按钮展开显示文字，整列宽度弹性过渡。
-        """
         rail = QFrame()
-        self.qa_rail = rail
-        rail.setFixedWidth(56)
-        lay = QVBoxLayout(rail)
-        lay.setContentsMargins(6, 8, 6, 8)
-        lay.setSpacing(10)
+        lay = QHBoxLayout(rail)
+        lay.setContentsMargins(6, 2, 0, 2)
+        lay.setSpacing(4)
         self._qa_buttons = {}
-        self._qa_labels = {}
         self.qa_stop_btn = None
         spec = [
             # (id, 展开文字, 悬停提示, 图标, 样式, 槽)
             ("open_result", "结果文件夹", "打开结果文件夹（result/）", "folder",
-             "primary", self.open_result_dir),
+             "secondary", self.open_result_dir),
             ("open_final", "最终数据集", "打开最终数据集（final_dataset/）", "box",
              "secondary", self.open_final_dir),
             ("open_predict", "预测输出", "打开预测输出（predict_out/predict1/）",
@@ -412,63 +389,21 @@ class App(QMainWindow):
              "secondary", self._qa_stop),
         ]
         for id_, label, tip, icon, kind, slot in spec:
-            b = QaButton(rail)
+            b = QPushButton(rail)
             b.setObjectName("qa")
             b.setProperty("kind", kind)
-            b.setFixedHeight(42)
-            b.setMinimumWidth(42)
+            b.setFixedSize(30, 30)
+            b.setAccessibleName(label)
             b.setToolTip(tip)
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(slot)
-            b.entered.connect(lambda idx=id_: self._qa_enter(idx))
-            b.left.connect(self._qa_leave)
-            lay.addWidget(b, 0, Qt.AlignHCenter)
+            lay.addWidget(b)
             self._qa_buttons[id_] = (b, icon)
-            self._qa_labels[id_] = label
             if id_ == "stop":
                 self.qa_stop_btn = b
                 b.setEnabled(False)   # 空闲时与其它停止按钮一致置灰
-        lay.addStretch(1)
-        self._qa_collapse_timer = QTimer(self)
-        self._qa_collapse_timer.setSingleShot(True)
-        self._qa_collapse_timer.setInterval(60)
-        self._qa_collapse_timer.timeout.connect(self._qa_collapse)
-        self._qa_anim = None
         self._update_qa_icons()
         return rail
-
-    def _qa_enter(self, id_):
-        """悬停进入：该按钮展开显示文字，整列弹性变宽（方案02）"""
-        self._qa_collapse_timer.stop()
-        b, _icon = self._qa_buttons[id_]
-        if not b.text():
-            b.setText(self._qa_labels[id_])
-        wide = max(120, b.sizeHint().width() + 12)
-        self._animate_rail(wide, out=True)
-
-    def _qa_leave(self):
-        """悬停离开：短暂延迟后收起（防止按钮间移动闪缩）"""
-        self._qa_collapse_timer.start()
-
-    def _qa_collapse(self):
-        for b, _icon in self._qa_buttons.values():
-            b.setText("")
-        self._animate_rail(56, out=False)
-
-    def _animate_rail(self, width, out=True):
-        if self._qa_anim is not None:
-            self._qa_anim.stop()
-        start = self.qa_rail.width()
-        self._qa_anim = QVariantAnimation(self)
-        self._qa_anim.setStartValue(start)
-        self._qa_anim.setEndValue(width)
-        self._qa_anim.setDuration(300)
-        # 展开用 OutBack（过冲回弹 = 弹性），收起用 InBack
-        self._qa_anim.setEasingCurve(
-            QEasingCurve.OutBack if out else QEasingCurve.InBack)
-        self._qa_anim.valueChanged.connect(
-            lambda v: self.qa_rail.setFixedWidth(int(v)))
-        self._qa_anim.start()
 
     def _update_qa_icons(self):
         """按当前主题色重绘图标（主色按钮用反色，停止用危险色）。"""
@@ -482,7 +417,7 @@ class App(QMainWindow):
             else:
                 color = self.pal["foreground"]
             b.setIcon(qt_theme.make_icon(icon, color, 22))
-            b.setIconSize(QSize(22, 22))
+            b.setIconSize(QSize(17, 17))
 
     def _qa_refresh(self):
         self.refresh_workflow_steps()
@@ -573,7 +508,7 @@ class App(QMainWindow):
             bg, fg = pal["elevated"], pal["foreground"]
         elif self._step_done[i]:
             text = "✓ 已完成"
-            bg, fg = pal.get("accent"), pal.get("accent_on")
+            bg, fg = pal["surface"], pal["success"]
         elif i == next_idx:
             text = "下一步"
             bg, fg = pal.get("elevated"), pal.get("foreground")
@@ -586,7 +521,8 @@ class App(QMainWindow):
             f"background: {bg}; color: {fg};"
             f" border: 1px solid {pal.get('border')};"
             f" border-radius: 8px; padding: 2px 10px; font-size: 9pt;")
-        self.page_counter.setText(f"第 {i + 1} 步 / 共 7 步")
+        self.page_counter.setText(f"完成 {sum(status.done)} / 7")
+        self.step_progress.setValue(sum(status.done))
 
     def _on_tab_changed(self, _idx):
         self._render_steps()
@@ -979,16 +915,21 @@ class App(QMainWindow):
         self.page_badge = QLabel("")
         title_row.addWidget(self.page_badge)
         title_row.addStretch(1)
-        self.page_counter = QLabel("第 1 步 / 共 7 步")
+        self.step_progress = QProgressBar()
+        self.step_progress.setRange(0, 7)
+        self.step_progress.setTextVisible(False)
+        self.step_progress.setFixedSize(84, 6)
+        title_row.addWidget(self.step_progress)
+        self.page_counter = QLabel()
         self.page_counter.setProperty("kind", "muted")
         title_row.addWidget(self.page_counter)
+        title_row.addWidget(self._build_quick_actions())
         root_lay.addLayout(title_row)
 
         # —— 快捷操作列 + 页签 ——
         body = QHBoxLayout()
         body.setContentsMargins(8, 0, 8, 0)
         body.setSpacing(6)
-        body.addWidget(self._build_quick_actions())
         self.nb = QTabWidget()
         self.nb.tabBar().hide()
         self.nb.currentChanged.connect(self._on_tab_changed)
@@ -1822,7 +1763,9 @@ class App(QMainWindow):
         data_source = QComboBox()
         data_source.addItem("当前项目工作流", "project")
         data_source.addItem("外部已标注数据集", "external")
-        source_layout.addWidget(data_source)
+        source_line = QHBoxLayout()
+        source_line.addWidget(data_source, 1)
+        source_layout.addLayout(source_line)
         external_frame = QWidget()
         external_grid = QGridLayout(external_frame)
         external_grid.setContentsMargins(0, 0, 0, 0)
@@ -1856,7 +1799,7 @@ class App(QMainWindow):
         source_layout.addWidget(external_frame)
         external_frame.hide()
         lay.addWidget(source_group)
-        lf = QGroupBox("训练参数")
+        lf = QGroupBox("任务与权重")
         gl = QVBoxLayout(lf)
 
         task_row = QHBoxLayout()
@@ -1891,14 +1834,22 @@ class App(QMainWindow):
         btn_bm = make_btn(lf, "添加权重…", on_click=lambda: self._browse_custom_models(var_custom))
         row_custom.addWidget(btn_bm)
         gl.addLayout(row_custom)
+        lay.addWidget(lf)
+        lf = QGroupBox("训练参数")
+        gl = QVBoxLayout(lf)
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(10)
 
         def add_spin(label, widget, col, row_):
-            lb = QLabel(label)
-            lb.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            names = {"epochs:": "训练轮数", "imgsz:": "输入边长", "batch:": "批次大小",
+                     "patience:": "早停耐心值", "copy_paste:": "复制粘贴概率", "workers:": "加载进程数"}
+            lb = QLabel(names[label])
+            widget.setToolTip(label.rstrip(":"))
+            lb.setBuddy(widget)
             grid.addWidget(lb, row_, col)
+            grid.setColumnStretch(col+1, 1)
             grid.addWidget(widget, row_, col + 1)
 
         v_epochs = QSpinBox()
@@ -1986,7 +1937,7 @@ class App(QMainWindow):
         var_yaml.setProperty("kind", "info")
         var_yaml.setWordWrap(True)
         yrow.addWidget(var_yaml, 1)
-        gl.addLayout(yrow)
+        source_layout.addLayout(yrow)
         lay.addWidget(lf)
 
         bf = QHBoxLayout()
@@ -1999,6 +1950,7 @@ class App(QMainWindow):
         bf.addWidget(btn_stop)
         self.stop_buttons[key] = btn_stop
         bf.addStretch(1)
+        bf.addWidget(make_btn(f, "训练监控", on_click=lambda: self.monitor.show_monitor()))
         bf.addWidget(make_btn(f, "分析训练结果…", on_click=self._view_training_analysis))
         btn_open = make_btn(f, "打开结果文件夹", on_click=self.open_result_dir)
         bf.addWidget(btn_open)
@@ -2011,7 +1963,7 @@ class App(QMainWindow):
         page_layout.addLayout(bf)
 
         preset = QComboBox()
-        preset.addItems(["参数预设…", "快速验证", "标准训练", "高分辨率", "专家模式"])
+        preset.addItems(["选择预设…", "快速验证", "标准训练", "高分辨率", "专家模式"])
         preset.setToolTip("只调整 epochs、imgsz、batch 和高级选项可见性。原有高级参数仍会生效。")
         def choose_preset(index):
             if index in (1, 2, 3):
@@ -2022,7 +1974,9 @@ class App(QMainWindow):
                 var_adv_show.setChecked(True)
             preset.setCurrentIndex(0)
         preset.activated.connect(choose_preset)
-        source_layout.insertWidget(1, preset)
+        source_line.addSpacing(10)
+        source_line.addWidget(QLabel("参数预设"))
+        source_line.addWidget(preset, 1)
 
         self._train_vars[key] = {
             "preset": preset,

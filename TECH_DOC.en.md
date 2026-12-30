@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 6.2 — Technical Documentation (English)
+# YOLO Dataset Toolkit 6.3 — Technical Documentation (English)
 
-Application version: **6.2**; document date: 2026-12-30. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **6.3**; document date: 2026-12-30. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -27,6 +27,8 @@ Qt widgets update on the GUI thread; heavy computation runs in the selected Pyth
 **v6.1** Shared semantic colors, system preference support, focus indicators and legacy theme IDs.
 
 **v6.2** Compact project bar, grouped SVG navigation, project covers, pending counts and searchable logs.
+
+**v6.3** Reorganized training setup and progress, adaptive masonry thumbnails, selection counts and a sample inspector.
 
 ## 2. Environment and Deployment
 
@@ -240,7 +242,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 6.2 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 6.3 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

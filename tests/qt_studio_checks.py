@@ -64,6 +64,26 @@ class StudioTests(unittest.TestCase):
         page.train()
         self.assertEqual(self.w.nb.currentIndex(), 3)
 
+    def test_responsive_gallery(self):
+        from PIL import Image
+        src = self.root / "parts"
+        src.mkdir()
+        for i in range(16):
+            Image.new("RGB", (200, 290 if i % 4 == 0 else 90), "gray").save(src / f"{i:02}.png")
+        page = self.w.library
+        page.show_library()
+        page.populate(src)
+        grid = page.grid
+        self.wait(lambda: grid.count() == 16 and not grid.item(15).icon().isNull()
+                  and not grid.reflow.isActive())
+        bounds = [grid.visualItemRect(grid.item(i)) for i in range(16)]
+        self.assertFalse(any(a.intersects(b) for i,a in enumerate(bounds) for b in bounds[i+1:]))
+        self.assertGreater(grid.verticalScrollBar().maximum(), 0)
+        grid.setCurrentRow(3)
+        grid.selectAll()
+        self.assertIn("16 张", page.selected.text())
+        self.assertEqual(page.filename.text(), "03.png")
+
     def test_native_review(self):
         import json
         from PIL import Image
