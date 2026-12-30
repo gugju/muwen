@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v6.0 (2026-12-28) — 模型部署与远程训练
+版本: v6.1 (2026-12-30) — 全局主题和控件
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -61,7 +61,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v6.0"
+APP_VERSION = "v6.1"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -293,6 +293,11 @@ class App(QMainWindow):
         self._tier = qt_theme.tier_for(self.width())
 
         self._build_ui()
+        self._theme_timer = QTimer(self)
+        self._theme_timer.setInterval(2000)
+        self._theme_timer.timeout.connect(self._system_theme_changed)
+        if self.theme_mode == "system":
+            self._theme_timer.start()
         self.setStyleSheet(qt_theme.build_qss(self.pal, self._tier))
         self._load_config_to_widgets()
         self.refresh_yaml_labels()
@@ -322,17 +327,26 @@ class App(QMainWindow):
             self.cfg["ui"] = ui
         return ui
 
-    def apply_theme(self, mode=None):
+    def _system_theme_changed(self):
+        if self.theme_mode == "system" and self.pal["resolved"] != qt_theme.system_mode():
+            self.apply_theme("system", persist=False)
+
+    def apply_theme(self, mode=None, persist=True):
         mode = qt_theme.normalize_mode(mode or self.theme_mode)
         self.theme_mode = mode
         self.pal = qt_theme.get_palette(mode)
-        self.get_ui_cfg()["theme"] = mode
-        self.cfg.save()
+        if mode == "system":
+            self._theme_timer.start()
+        else:
+            self._theme_timer.stop()
+        if persist:
+            self.get_ui_cfg()["theme"] = mode
+            self.cfg.save()
         self.setStyleSheet(qt_theme.build_qss(self.pal, self._tier))
         if getattr(self, "cb_theme", None):
             self.cb_theme.blockSignals(True)
             self.cb_theme.setCurrentText(
-                f"{self.pal.get('label', self.theme_mode)} ({self.theme_mode})")
+                self.pal["label"])
             self.cb_theme.blockSignals(False)
         if getattr(self, "logbox", None):
             self._rebuild_log()
@@ -898,7 +912,7 @@ class App(QMainWindow):
         self.cb_theme = QComboBox(header)
         self.cb_theme.addItems(qt_theme.theme_display_names())
         self.cb_theme.setCurrentText(
-            f"{self.pal.get('label', self.theme_mode)} ({self.theme_mode})")
+            self.pal["label"])
         self.cb_theme.currentTextChanged.connect(self.on_theme_combo)
         title_row.addWidget(self.cb_theme)
         hlay.addLayout(title_row)

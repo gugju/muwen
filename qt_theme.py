@@ -1,11 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""YOLO 数据集工具箱 — Qt 主题层（5 套配色 + QSS 生成 + 三档字号）。
-
-对应旧 tkinter 版 ui_theme.py：palette 字典保持同名同值，
-QSS 替代 ttk style，圆角按钮/胶囊/分段条由 QSS 原生实现。
-"""
-
+"""Shared desktop and browser colors, widget rules and vector icons."""
 from __future__ import annotations
 
 import hashlib
@@ -14,215 +9,19 @@ import struct
 import tempfile
 import zlib
 
-THEME_ORDER = ("dark", "light", "midnight", "paper", "contrast")
+import json
+from pathlib import Path
 
-THEMES = {
-    "dark": {
-        "name": "dark",
-        "label": "深色专业",
-        "background": "#0F172A",
-        "surface": "#1B2336",
-        "elevated": "#1E293B",
-        "foreground": "#F8FAFC",
-        "muted": "#94A3B8",
-        "border": "#475569",
-        "accent": "#22C55E",
-        "accent_on": "#0F172A",
-        "danger": "#EF4444",
-        "danger_on": "#0F172A",
-        "log_bg": "#0B1220",
-        "log_fg": "#E2E8F0",
-        "log_err": "#F87171",
-        "tab_selected_bg": "#22C55E",
-        "tab_selected_fg": "#0F172A",
-        "tab_bg": "#1E293B",
-        "tab_fg": "#CBD5E1",
-        "entry_bg": "#0B1220",
-        "entry_fg": "#F8FAFC",
-        "select_bg": "#22C55E",
-        "select_fg": "#0F172A",
-        "status_bg": "#1E293B",
-        "status_fg": "#E2E8F0",
-        "header_bg": "#0B1220",
-        "badge_bg": "#334155",
-        "badge_fg": "#22C55E",
-        "tooltip_bg": "#1B2336",
-        "tooltip_fg": "#F8FAFC",
-        "step_done_fg": "#22C55E",
-        "step_next_fg": "#F8FAFC",
-        "step_idle_fg": "#94A3B8",
-        "step_pill_bg": "#1E293B",
-        "step_pill_fg": "#F8FAFC",
-        "step_pill_outline": "#475569",
-    },
-    "light": {
-        "name": "light",
-        "label": "浅色简洁",
-        "background": "#F8FAFC",
-        "surface": "#FFFFFF",
-        "elevated": "#FFFFFF",
-        "foreground": "#0F172A",
-        "muted": "#475569",
-        "border": "#E2E8F0",
-        "accent": "#059669",
-        "accent_on": "#FFFFFF",
-        "danger": "#DC2626",
-        "danger_on": "#FFFFFF",
-        "log_bg": "#FFFFFF",
-        "log_fg": "#0F172A",
-        "log_err": "#DC2626",
-        "tab_selected_bg": "#059669",
-        "tab_selected_fg": "#FFFFFF",
-        "tab_bg": "#E8ECF1",
-        "tab_fg": "#334155",
-        "entry_bg": "#FFFFFF",
-        "entry_fg": "#0F172A",
-        "select_bg": "#059669",
-        "select_fg": "#FFFFFF",
-        "status_bg": "#E8ECF1",
-        "status_fg": "#0F172A",
-        "header_bg": "#FFFFFF",
-        "badge_bg": "#D1FAE5",
-        "badge_fg": "#047857",
-        "tooltip_bg": "#FFFFFF",
-        "tooltip_fg": "#0F172A",
-        "step_done_fg": "#059669",
-        "step_next_fg": "#0F172A",
-        "step_idle_fg": "#94A3B8",
-        "step_pill_bg": "#FFFFFF",
-        "step_pill_fg": "#0F172A",
-        "step_pill_outline": "#E2E8F0",
-    },
-    "midnight": {
-        "name": "midnight",
-        "label": "午夜蓝",
-        "background": "#020617",
-        "surface": "#0B1220",
-        "elevated": "#111C33",
-        "foreground": "#E0F2FE",
-        "muted": "#7DD3FC",
-        "border": "#1E3A5F",
-        "accent": "#38BDF8",
-        "accent_on": "#020617",
-        "danger": "#FB7185",
-        "danger_on": "#020617",
-        "log_bg": "#01040F",
-        "log_fg": "#E0F2FE",
-        "log_err": "#FB7185",
-        "tab_selected_bg": "#38BDF8",
-        "tab_selected_fg": "#020617",
-        "tab_bg": "#111C33",
-        "tab_fg": "#BAE6FD",
-        "entry_bg": "#01040F",
-        "entry_fg": "#E0F2FE",
-        "select_bg": "#38BDF8",
-        "select_fg": "#020617",
-        "status_bg": "#111C33",
-        "status_fg": "#E0F2FE",
-        "header_bg": "#01040F",
-        "badge_bg": "#0C4A6E",
-        "badge_fg": "#7DD3FC",
-        "tooltip_bg": "#0B1220",
-        "tooltip_fg": "#E0F2FE",
-        "step_done_fg": "#38BDF8",
-        "step_next_fg": "#E0F2FE",
-        "step_idle_fg": "#64748B",
-        "step_pill_bg": "#13203A",
-        "step_pill_fg": "#E0F2FE",
-        "step_pill_outline": "#1E3A5F",
-    },
-    "paper": {
-        "name": "paper",
-        "label": "海报暖色",
-        "background": "#F5F0E6",
-        "surface": "#FFFFFF",
-        "elevated": "#FFFFFF",
-        "foreground": "#26221D",
-        "muted": "#8C8272",
-        "border": "#E2D9C8",
-        "accent": "#C05A2B",
-        "accent_on": "#FFF8EE",
-        "danger": "#B3402F",
-        "danger_on": "#FFF8EE",
-        "btn_primary_bg": "#1E8A5C",
-        "btn_primary_fg": "#FFFFFF",
-        "btn_danger_bg": "#E68A92",
-        "btn_danger_fg": "#6E2B2B",
-        "log_bg": "#FBF7EE",
-        "log_fg": "#26221D",
-        "log_err": "#B3402F",
-        "tab_selected_bg": "#C05A2B",
-        "tab_selected_fg": "#FFF8EE",
-        "tab_bg": "#EAE3D1",
-        "tab_fg": "#5C5346",
-        "entry_bg": "#FFFFFF",
-        "entry_fg": "#26221D",
-        "select_bg": "#C05A2B",
-        "select_fg": "#FFF8EE",
-        "status_bg": "#EAE3D1",
-        "status_fg": "#26221D",
-        "header_bg": "#F5F0E6",
-        "badge_bg": "#E6EC8C",
-        "badge_fg": "#4C4A22",
-        "tooltip_bg": "#FFFFFF",
-        "tooltip_fg": "#26221D",
-        "step_done_fg": "#C05A2B",
-        "step_next_fg": "#26221D",
-        "step_idle_fg": "#A2957F",
-        "step_pill_bg": "#FFFFFF",
-        "step_pill_fg": "#26221D",
-        "step_pill_outline": "#E2D9C8",
-    },
-    "contrast": {
-        "name": "contrast",
-        "label": "高对比",
-        "background": "#000000",
-        "surface": "#111111",
-        "elevated": "#1A1A1A",
-        "foreground": "#FFFFFF",
-        "muted": "#D4D4D4",
-        "border": "#525252",
-        "accent": "#FACC15",
-        "accent_on": "#000000",
-        "danger": "#F87171",
-        "danger_on": "#000000",
-        "log_bg": "#000000",
-        "log_fg": "#FFFFFF",
-        "log_err": "#F87171",
-        "tab_selected_bg": "#FACC15",
-        "tab_selected_fg": "#000000",
-        "tab_bg": "#222222",
-        "tab_fg": "#F5F5F5",
-        "entry_bg": "#000000",
-        "entry_fg": "#FFFFFF",
-        "select_bg": "#FACC15",
-        "select_fg": "#000000",
-        "status_bg": "#222222",
-        "status_fg": "#FFFFFF",
-        "header_bg": "#000000",
-        "badge_bg": "#333333",
-        "badge_fg": "#FACC15",
-        "tooltip_bg": "#222222",
-        "tooltip_fg": "#FFFFFF",
-        "step_done_fg": "#FACC15",
-        "step_next_fg": "#FFFFFF",
-        "step_idle_fg": "#A3A3A3",
-        "step_pill_bg": "#FFFFFF",
-        "step_pill_fg": "#000000",
-        "step_pill_outline": "#FFFFFF",
-    },
-}
+THEMES = json.loads((Path(__file__).with_name("web_console") / "themes.json").read_text("utf8"))
+THEMES["system"] = {"label": "跟随系统"}
+THEME_ORDER = tuple(THEMES)
 
 VALID_MODES = tuple(THEME_ORDER)
 
-# 三档字号（窗口宽度自适应）。按钮为方角圆角矩形（btn_r），非胶囊
 TIER_FONTS = {
-    "s": {"base": 9, "title": 12, "badge": 8, "btn_r": 7, "btn_pad": "4px 10px",
-          "page": 16},
-    "m": {"base": 10, "title": 13, "badge": 9, "btn_r": 8, "btn_pad": "6px 14px",
-          "page": 18},
-    "l": {"base": 11, "title": 15, "badge": 9, "btn_r": 10, "btn_pad": "8px 18px",
-          "page": 21},
+    "s": dict(base=9, title=11, badge=8, btn_r=6, btn_pad="4px 9px", page=14),
+    "m": dict(base=10, title=13, badge=9, btn_r=6, btn_pad="6px 12px", page=16),
+    "l": dict(base=11, title=14, badge=10, btn_r=6, btn_pad="7px 14px", page=18),
 }
 
 
@@ -232,7 +31,7 @@ def normalize_mode(mode) -> str:
 
 
 def theme_display_names() -> list:
-    return [f"{THEMES[k]['label']} ({k})" for k in THEME_ORDER]
+    return [THEMES[k]["label"] for k in THEME_ORDER]
 
 
 def label_to_mode(label_or_mode) -> str:
@@ -245,11 +44,40 @@ def label_to_mode(label_or_mode) -> str:
             return k
         if s.endswith(f"({k})"):
             return k
-    return normalize_mode(s)
+    return {"深色专业": "dark", "浅色简洁": "light", "午夜蓝": "midnight",
+            "海报暖色": "paper"}.get(s, normalize_mode(s))
+
+
+def system_mode():
+    from PySide6.QtGui import QGuiApplication
+    if os.name == "nt":
+        import winreg
+        try:
+            key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as settings:
+                return "light" if winreg.QueryValueEx(settings, "AppsUseLightTheme")[0] else "dark"
+        except OSError:
+            pass
+    app = QGuiApplication.instance()
+    return "light" if app and app.palette().window().color().lightness() > 127 else "dark"
 
 
 def get_palette(mode=None) -> dict:
-    pal = dict(THEMES[normalize_mode(mode)])
+    name = normalize_mode(mode)
+    source = system_mode() if name == "system" else name
+    pal = dict(THEMES[source], name=name, resolved=source, label=THEMES[name]["label"])
+    for key, roles in {
+        "background": "log_bg entry_bg",
+        "foreground": "log_fg entry_fg step_next_fg tooltip_fg tab_fg",
+        "surface": "header_bg status_bg",
+        "elevated": "tooltip_bg tab_bg",
+        "error": "log_err",
+        "focus": "tab_selected_fg badge_fg step_pill_fg step_pill_outline",
+        "tint": "tab_selected_bg badge_bg step_pill_bg",
+        "accent": "select_bg", "accent_on": "select_fg",
+        "success": "step_done_fg", "muted": "step_idle_fg status_fg",
+    }.items():
+        pal.update(dict.fromkeys(roles.split(), pal[key]))
     idx = THEME_ORDER.index(pal["name"])
     nxt = THEME_ORDER[(idx + 1) % len(THEME_ORDER)]
     pal["toggle_to"] = nxt
@@ -427,8 +255,19 @@ QLabel {{
     color: {fg};
 }}
 QLabel[kind="muted"] {{ color: {muted}; }}
-QLabel[kind="info"]   {{ color: {accent}; }}
-QLabel[kind="warn"]   {{ color: {danger}; }}
+QLabel[kind="info"]   {{ color: {pal['focus']}; }}
+QLabel[kind="success"] {{ color: {pal['success']}; }}
+QLabel[kind="error"] {{ color: {pal['error']}; }}
+QLabel[kind="number"] {{ font: bold {page}pt "Consolas"; color: {fg}; }}
+QLabel[kind="section"] {{ font-size: {base+1}pt; font-weight: bold; }}
+QFrame#panel {{ background: {surf}; border-radius: 10px; }}
+QFrame#header {{ border-bottom: 1px solid {border}; }}
+QAbstractItemView::item:hover {{ background:{pal['tint']}; color:{pal['focus']}; }}
+QPushButton:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+QComboBox:focus, QTextEdit:focus, QPlainTextEdit:focus {{ border-color:{pal['focus']}; }}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color:{muted}; }}
+QPushButton:checked {{ background:{pal['tint']}; color:{pal['focus']}; border-color:{pal['focus']}; }}
+QLabel[kind="warn"]   {{ color: {pal['warning']}; }}
 QLabel[kind="title"] {{
     font-size: {title}pt;
     font-weight: bold;
@@ -462,7 +301,7 @@ QPushButton {{
     border-radius: {r}px;
     padding: {pad};
 }}
-QPushButton:hover  {{ background: {surf}; }}
+QPushButton:hover  {{ background: {pal['tint']}; border-color:{pal['focus']}; }}
 QPushButton:pressed {{ background: {bg}; }}
 QPushButton:disabled {{
     background: {bg};
@@ -475,8 +314,8 @@ QPushButton[kind="primary"] {{
     border: 1px solid {pbg};
     font-weight: bold;
 }}
-QPushButton[kind="primary"]:hover  {{ background: {pbg}; }}
-QPushButton[kind="primary"]:pressed {{ background: {pbg}; }}
+QPushButton[kind="primary"]:hover, QPushButton[kind="primary"]:focus {{ border-color:{fg}; }}
+QPushButton[kind="primary"]:pressed {{ background:{pal['tint']}; color:{pal['focus']}; }}
 QPushButton[kind="primary"]:disabled {{
     background: {elev};
     color: {muted};
@@ -489,8 +328,8 @@ QPushButton[kind="danger"] {{
     border: 1px solid {dbg};
     font-weight: bold;
 }}
-QPushButton[kind="danger"]:hover  {{ background: {dbg}; }}
-QPushButton[kind="danger"]:pressed {{ background: {dbg}; }}
+QPushButton[kind="danger"]:hover, QPushButton[kind="danger"]:focus {{ border-color:{fg}; }}
+QPushButton[kind="danger"]:pressed {{ background:{pal['tint']}; color:{pal['focus']}; }}
 QPushButton[kind="danger"]:disabled {{
     background: {elev};
     color: {muted};
@@ -570,17 +409,19 @@ QCheckBox::indicator:unchecked {{
 QCheckBox::indicator:unchecked:hover {{ border-color: {accent}; }}
 QCheckBox::indicator:unchecked:disabled {{ border-color: {border}; }}
 QGroupBox {{
+    background: {surf};
     border: 1px solid {border};
-    border-radius: 6px;
-    margin-top: 12px;
-    padding-top: 6px;
-    background: {bg};
+    border-radius: 10px;
+    margin-top: 8px;
+    padding-top: 24px;
 }}
 QGroupBox::title {{
-    subcontrol-origin: margin;
-    left: 8px;
-    padding: 0 4px;
-    color: {muted};
+    subcontrol-origin: padding;
+    subcontrol-position: top left;
+    top: 7px;
+    left: 10px;
+    font-weight: bold;
+    color: {fg};
 }}
 QTabWidget::pane {{
     border: none;
@@ -641,7 +482,7 @@ QProgressBar {{
     font-size: {max(badge, 8)}pt;
 }}
 QProgressBar::chunk {{
-    background: {accent};
+    background: {pal["focus"]};
 }}
 QTableWidget, QTreeWidget {{
     background: {surf};
@@ -745,8 +586,8 @@ def metric_card(pal: dict, label, value, badge=None, tone: str = "normal"):
     muted = pal.get("muted", "#666666")
     fg = pal.get("foreground", "#000000")
     tone_color = {
-        "accent": pal.get("accent", fg),
-        "warn": pal.get("danger", fg),
+        "accent": pal.get("focus", fg),
+        "warn": pal.get("warning", fg),
         "muted": muted,
     }.get(tone, fg)
 

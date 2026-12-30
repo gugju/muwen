@@ -132,6 +132,22 @@ class StudioTests(unittest.TestCase):
         v["preset"].activated.emit(1)
         self.assertEqual(v["epochs"].value(), 3)
 
+    def test_theme_switch(self):
+        import qt_theme
+        for mode in qt_theme.THEME_ORDER:
+            self.w.cb_theme.setCurrentText(qt_theme.THEMES[mode]["label"])
+            self.assertEqual(self.w.theme_mode, mode)
+            pal = self.w.pal
+            self.assertNotEqual(pal["accent"], pal["success"])
+            self.assertNotEqual(pal["tab_selected_bg"], pal["accent"])
+            self.assertEqual(self.w.get_ui_cfg()["theme"], mode)
+        target = "dark" if self.w.pal["resolved"] == "light" else "light"
+        with patch.object(qt_theme, "system_mode", return_value=target):
+            self.w._system_theme_changed()
+            self.assertEqual(self.w.pal["resolved"], target)
+        self.app.processEvents()
+        self.assertEqual(qt_theme.label_to_mode("午夜蓝 (midnight)"), "midnight")
+
     def test_project_creation_and_navigation(self):
         h = self.w.studio
         self.assertEqual(h.active, "home")

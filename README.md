@@ -6,9 +6,11 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-6.0-brightgreen)
+![Version](https://img.shields.io/badge/Version-6.1-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
+
+**6.1（2026-12-30）** 石墨蓝、雾白青、暮色紫、暖纸白、高对比与跟随系统共用一套配色定义。保留已有主题 ID，区分主操作、选择、完成、警告和失败状态。
 
 **6.0（2026-12-28）** 新增「部署与远程」，可将可信 .pt 权重导出为 ONNX 或 TorchScript，验证后生成推理脚本和清单。可选 Web 管理页允许查看实验、跟踪曲线、复用桌面指定的成功实验并停止本次远程训练。默认关闭，跨机器通过 SSH 转发。[使用指南](docs/deployment.md)
 
@@ -32,7 +34,7 @@
 
 **4.2（2026-12-08）**：④/⑦可对平铺的外部标注一键生成划分副本，④/⑤/⑦可选择其他目录的本地权重；YOLO 训练后生成[离线诊断与参数建议](docs/training-analysis.md)。版本变化见 [更新日志](CHANGELOG.md)。
 
-6.0 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+6.1 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -161,8 +163,8 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 6.0 中文技术文档
-├── TECH_DOC.en.md      # 6.0 English technical documentation
+├── TECH_DOC.zh-CN.md   # 6.1 中文技术文档
+├── TECH_DOC.en.md      # 6.1 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）
