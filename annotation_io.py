@@ -114,9 +114,9 @@ def bounds(shape):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def read_annotation(image, source, names, source_format="auto"):
+def read_annotation(image, source, names, source_format="auto", *, verified_size=None):
     names = class_names(names)
-    width, height = image_size(image)
+    width, height = verified_size or image_size(image)
     source = Path(source)
     shapes = []
     try:

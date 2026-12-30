@@ -133,12 +133,13 @@ def inspect(root, remaining=False, cancelled=lambda: False):
                     seen[sample.fingerprint].duplicate = sample.duplicate = True
                 seen[sample.fingerprint] = sample
                 with Image.open(path) as image:
+                    size = image.size
                     image.verify()
                 sample.source = aio.source_for(path, sample.labels)
                 if path.stem.casefold() == "classes":
                     raise ValueError("图片名与 classes.txt 冲突，请重命名")
                 if sample.source:
-                    sample.shapes, _ = aio.read_annotation(path, sample.source, names)
+                    sample.shapes, _ = aio.read_annotation(path, sample.source, names, verified_size=size)
                     sample.state = "已标注" if sample.shapes else "背景"
                 sample.score = scores.get(path.relative_to(root).as_posix(), scores.get(path.name))
                 sample.revision = sample.signature(names)

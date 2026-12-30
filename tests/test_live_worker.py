@@ -94,6 +94,15 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertTrue(Path(events[0]["record"]["screenshot"]).is_file())
 
+    def test_only_published_previews_encoded(self):
+        with patch.object(worker, "encode_jpeg", wraps=worker.encode_jpeg) as encode, \
+                patch.object(worker.time, "monotonic", return_value=1), \
+                patch.object(threading.Event, "wait", return_value=False):
+            self.run_capture(Capture(frames=10))
+        self.assertEqual([m["frame_index"] for m in self.messages if m["type"] == "frame"], [1, 10])
+        self.assertEqual(sum(len(call.args) == 2 for call in encode.call_args_list), 2)
+        self.assertTrue(any(m["type"] == "event" for m in self.messages))
+
     def test_undecodable_video_is_error_not_success(self):
         cap = Capture(frames=0)
         with self.assertRaisesRegex(RuntimeError, "解码"):

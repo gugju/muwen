@@ -194,6 +194,10 @@ def run_detection(model, options, metadata, stop, *, capture=None, publish=emit)
         frame_index = 0
         last_preview = -math.inf
         pending_frame = None
+        def send_preview(canvas, details):
+            jpeg = base64.b64encode(encode_jpeg(canvas, 1280)).decode("ascii")
+            publish("frame", jpeg=jpeg, **details)
+
         clock = 0.0
         while not stop.is_set():
             # 本地视频按源帧率顺序播放；推理慢时减速，不丢帧，不做累计计数。
@@ -205,7 +209,7 @@ def run_detection(model, options, metadata, stop, *, capture=None, publish=emit)
                     if frame_index == 0:
                         raise RuntimeError("视频没有可解码的画面；请检查文件内容/编码，或转换为 MP4/AVI 后重试")
                     if pending_frame is not None:
-                        publish("frame", **pending_frame)
+                        send_preview(*pending_frame)
                     publish("ended", reason="视频播放结束", frames=frame_index, session_dir=str(store.path))
                     return
                 raise RuntimeError("摄像头读取中断；请检查连接后重新开始")
@@ -235,15 +239,15 @@ def run_detection(model, options, metadata, stop, *, capture=None, publish=emit)
                 saved = store.save(encode_jpeg(canvas), record)
                 publish("event", record=saved)
             now = time.monotonic()
-            pending_frame = dict(jpeg=base64.b64encode(encode_jpeg(canvas, 1280)).decode("ascii"),
-                                 counts=counts, frame_index=frame_index, source_seconds=round(clock, 3),
-                                 fps=round(frame_index / max(0.001, now - start), 1))
+            details = dict(counts=counts, frame_index=frame_index, source_seconds=round(clock, 3),
+                           fps=round(frame_index / max(0.001, now - start), 1))
+            pending_frame = (canvas, details)
             if now - last_preview >= 0.1:
-                publish("frame", **pending_frame)
+                send_preview(*pending_frame)
                 pending_frame = None
                 last_preview = now
         if pending_frame is not None:
-            publish("frame", **pending_frame)
+            send_preview(*pending_frame)
         publish("ended", reason="已停止", frames=frame_index, session_dir=str(store.path))
     finally:
         if cap is not None:
