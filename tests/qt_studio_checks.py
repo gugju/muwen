@@ -132,6 +132,19 @@ class StudioTests(unittest.TestCase):
         v["preset"].activated.emit(1)
         self.assertEqual(v["epochs"].value(), 3)
 
+    def test_shared_log(self):
+        w = self.w
+        w.log("training record 42")
+        w.log("error record 42", error=True)
+        self.assertTrue(w.logbox.isVisible())
+        w.log_search.setText("record 42")
+        self.assertIn("training record", w.logbox.toPlainText())
+        w.errors_only.setChecked(True)
+        self.assertNotIn("training record", w.logbox.toPlainText())
+        w.monitor.show_monitor()
+        self.assertTrue(w.logbox.isVisible())
+        self.assertIn("error record", w.logbox.toPlainText())
+
     def test_theme_switch(self):
         import qt_theme
         for mode in qt_theme.THEME_ORDER:

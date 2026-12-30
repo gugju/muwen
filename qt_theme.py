@@ -128,6 +128,32 @@ def make_icon(kind: str, color: str, size: int = 20):
     from PySide6.QtCore import QPointF, QRectF, Qt
     from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
+    paths = {
+        "logo": "M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5m3 1 3-4 2 2 3-4",
+        "home": "M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z",
+        "dataset": "M2 6l8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4",
+        "train": "M5 3l12 7-12 7z",
+        "live": "M2 4h16v12H2zM8 8l4 2-4 2z",
+        "classic": "M3 5h14M3 10h14M3 15h14M7 3v4m6 1v4m-6 1v4",
+        "deploy": "M3 13v4h14v-4M10 13V3M5 8l5-5 5 5",
+        "monitor": "M2 3v14h16M5 13l4-5 3 2 5-6",
+        "edit": "M3 17l4-1L17 6l-3-3L4 13zM11 6l3 3",
+        "back": "M12 4l-6 6 6 6",
+        "next": "M8 4l6 6-6 6",
+    }
+    if kind in paths:
+        from PySide6.QtSvg import QSvgRenderer
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+               f'<path d="{paths[kind]}" fill="none" stroke="{color}" stroke-width="1.6" '
+               'stroke-linejoin="round" stroke-linecap="round"/></svg>')
+        pm = QPixmap(size*2, size*2)
+        pm.fill(Qt.transparent)
+        painter = QPainter(pm)
+        QSvgRenderer(svg.encode()).render(painter)
+        painter.end()
+        pm.setDevicePixelRatio(2)
+        return QIcon(pm)
+
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)

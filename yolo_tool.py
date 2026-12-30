@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v6.1 (2026-12-30) — 全局主题和控件
+版本: v6.2 (2026-12-30) — 项目工作台与全局日志
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -61,7 +61,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v6.1"
+APP_VERSION = "v6.2"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -611,12 +611,15 @@ class App(QMainWindow):
 
     def _toggle_log(self, expanded):
         self.logbox.setVisible(expanded)
+        self.log_search.setVisible(expanded)
+        self.errors_only.setVisible(expanded)
         self.log_toggle.setText("收起日志" if expanded else "展开日志")
         if expanded:
             self.logbox.verticalScrollBar().setValue(self.logbox.verticalScrollBar().maximum())
 
     def log(self, msg, error=False):
         if error:
+            self.log_search.clear()
             self.log_toggle.setChecked(True)
         self._log_entries.append((str(msg), bool(error)))
         if len(self._log_entries) > 5000:
@@ -624,9 +627,12 @@ class App(QMainWindow):
         self._append_log_html(str(msg), error)
 
     def _append_log_html(self, msg, error):
+        if (self.errors_only.isChecked() and not error) or self.log_search.text().casefold() not in msg.casefold():
+            return
         text = html.escape(msg).replace("\n", "<br>")
-        color = self.pal.get("log_err", "#c0392b") if error else \
-            self.pal.get("log_fg", "#000000")
+        tone = ("error" if error else "warning" if "[警告]" in msg else
+                "success" if msg.startswith("✔") else "focus" if msg.startswith("▶") else "log_fg")
+        color = self.pal[tone]
         self.logbox.append(f'<span style="color:{color}">{text}</span>')
         sb = self.logbox.verticalScrollBar()
         sb.setValue(sb.maximum())
@@ -634,7 +640,7 @@ class App(QMainWindow):
     def _rebuild_log(self):
         """主题切换后按当前配色重绘全部日志（HTML 颜色是写死的，需重写）"""
         self.logbox.clear()
-        for msg, err in self._log_entries[-2000:]:
+        for msg, err in self._log_entries:
             self._append_log_html(msg, err)
 
     def _call_ui(self, fn, *args, **kwargs):
@@ -901,15 +907,19 @@ class App(QMainWindow):
         hlay.setSpacing(6)
 
         title_row = QHBoxLayout()
-        self.title_label = mk_label(header, APP_TITLE, "title")
+        self.logo = QLabel(header)
+        title_row.addWidget(self.logo)
+        self.title_label = mk_label(header, "YOLO", "title")
+        self.title_label.setToolTip(APP_TITLE)
         title_row.addWidget(self.title_label)
         self.badge_label = mk_label(header, APP_VERSION, "badge")
         title_row.addWidget(self.badge_label)
-        title_row.addStretch(1)
+        title_row.addSpacing(8)
         self.history_button = make_btn(header, "训练历史", on_click=self._show_history)
         title_row.addWidget(self.history_button)
-        title_row.addWidget(mk_label(header, "主题", "muted"))
+
         self.cb_theme = QComboBox(header)
+        self.cb_theme.setAccessibleName("界面主题")
         self.cb_theme.addItems(qt_theme.theme_display_names())
         self.cb_theme.setCurrentText(
             self.pal["label"])
@@ -923,11 +933,14 @@ class App(QMainWindow):
         context_layout.setSpacing(6)
 
         root_row = QHBoxLayout()
-        root_row.addWidget(mk_label(header, "项目根目录", "muted"))
+        root_row.setSpacing(6)
         self.cb_root = QComboBox(header)
         self.cb_root.setEditable(True)
         self.cb_root.setInsertPolicy(QComboBox.NoInsert)
-        self.cb_root.setMinimumWidth(300)
+        self.cb_root.setMinimumWidth(128)
+        self.cb_root.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cb_root.setAccessibleName("项目根目录")
+        self.cb_root.lineEdit().setPlaceholderText("打开或输入项目根目录")
         root_row.addWidget(self.cb_root, 1)
         btn_browse = make_btn(header, "浏览…", on_click=self.browse_root)
         root_row.addWidget(btn_browse)
@@ -937,7 +950,7 @@ class App(QMainWindow):
 
         self.refresh_button = make_btn(header, "刷新状态", on_click=self.refresh_workflow_steps)
         root_row.addWidget(self.refresh_button)
-        hlay.addWidget(self.training_context)
+        title_row.insertWidget(4, self.training_context, 1)
         root_lay.addWidget(header)
 
         self.workspace_stack = QStackedWidget()
@@ -999,10 +1012,19 @@ class App(QMainWindow):
         self.logbox.setReadOnly(True)
         self.logbox.document().setMaximumBlockCount(5000)
         self.logbox.setMinimumHeight(72)
-        self.logbox.setMaximumHeight(156)
+        self.logbox.setMaximumHeight(160)
+        self.log_search = QLineEdit()
+        self.log_search.setPlaceholderText("筛选日志")
+        self.log_search.setClearButtonEnabled(True)
+        self.log_search.setMaximumWidth(180)
+        self.log_search.hide()
+        self.log_search.textChanged.connect(self._rebuild_log)
+        self.errors_only = QCheckBox("仅错误")
+        self.errors_only.hide()
+        self.errors_only.toggled.connect(self._rebuild_log)
         self.logbox.hide()
         self.log_toggle.toggled.connect(self._toggle_log)
-        root_lay.addWidget(self.logbox)
+        shell_layout.addWidget(self.logbox)
 
         # —— 进度条 + 状态栏 ——
         self.progress = QProgressBar()
@@ -1016,8 +1038,10 @@ class App(QMainWindow):
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         footer.addWidget(self.status_label, 2)
         footer.addWidget(self.progress, 1)
+        footer.addWidget(self.log_search)
+        footer.addWidget(self.errors_only)
         footer.addWidget(self.log_toggle)
-        root_lay.addLayout(footer)
+        shell_layout.addLayout(footer)
         self._progress_mode = None  # ("epoch", cur, total) | ("raw", cur, total) | None
         self.live_page = live_page.LivePage(self)
         self.workspace_stack.addWidget(self.live_page)
@@ -1026,15 +1050,15 @@ class App(QMainWindow):
         self.studio = Studio(self)
         self.library = LibraryPage(self)
         self.studio.pages.addWidget(self.library)
-        self.studio.add("library", "数据集", "folder", self.library.show_library)
+        self.studio.add("library", "数据集", "dataset", self.library.show_library)
         self.monitor = Monitor(self)
         self.studio.pages.addWidget(self.monitor)
-        self.studio.add("monitor", "训练监控", "chart", self.monitor.show_monitor)
+        self.studio.add("monitor", "训练监控", "monitor", self.monitor.show_monitor)
         self.deployment = Deployment(self)
         self.studio.pages.addWidget(self.deployment)
-        self.studio.add("deploy", "部署与远程", "box", self.deployment.show_page)
+        self.studio.add("deploy", "部署与远程", "deploy", self.deployment.show_page)
         self.studio.restyle()
-        shell_layout.addWidget(self.studio, 1)
+        shell_layout.insertWidget(1, self.studio, 1)
 
     def _switch_workspace(self, index):
         self.workspace_stack.setCurrentIndex(index)
