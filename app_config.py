@@ -16,7 +16,7 @@ DEFAULT_CONFIG = {
     "project_root": "",
     "recent_projects": [],
     "classes_text": "gangzhu",
-    "ui": {"theme": "paper"},
+    "ui": {"theme": "dark"},
     "live": {},
     "tab1": {"video_dir": "", "fps": 5.0,
              "dedup_on": False, "dedup_threshold": 90},

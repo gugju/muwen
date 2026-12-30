@@ -10,13 +10,10 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
                                QHeaderView, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
-try:
-    import qt_theme
-    FONT_FAMILY = "Microsoft YaHei UI"
-    MONO_FAMILY = "Consolas"
-except Exception:  # pragma: no cover
-    FONT_FAMILY = "Microsoft YaHei UI"
-    MONO_FAMILY = "Consolas"
+import qt_theme
+
+FONT_FAMILY = "Microsoft YaHei UI"
+MONO_FAMILY = "Consolas"
 
 
 class MetricBarChart(QWidget):
@@ -28,14 +25,7 @@ class MetricBarChart(QWidget):
         self.rows = []
         self.metric_key = "map50"
         self.metric_label = "mAP50"
-        self.pal = {
-            "background": "#0F172A",
-            "foreground": "#F8FAFC",
-            "muted": "#94A3B8",
-            "accent": "#22C55E",
-            "border": "#475569",
-            "surface": "#1B2336",
-        }
+        self.pal = qt_theme.get_palette()
         self.setMinimumHeight(height)
 
     def apply_palette(self, pal: dict):
@@ -62,12 +52,12 @@ class MetricBarChart(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        bg = QColor(self.pal.get("background", "#0F172A"))
-        fg = QColor(self.pal.get("foreground", "#F8FAFC"))
-        muted = QColor(self.pal.get("muted", "#94A3B8"))
-        accent = QColor(self.pal.get("accent", "#22C55E"))
-        border = QColor(self.pal.get("border", "#475569"))
-        surface = QColor(self.pal.get("surface", "#1B2336"))
+        bg = QColor(self.pal["surface"])
+        fg = QColor(self.pal["foreground"])
+        muted = QColor(self.pal["muted"])
+        accent = QColor(self.pal["focus"])
+        border = QColor(self.pal["border"])
+        surface = QColor(self.pal["background"])
         p.fillRect(self.rect(), bg)
 
         p.setPen(fg)
@@ -139,12 +129,13 @@ class CompareWindow(QDialog):
         self.pal = pal or {}
         metric_kind = "轮廓" if rows and rows[0].get("task") == "segment" else "检测框"
         self.setWindowTitle("多模型训练对比")
-        self.resize(720, 520)
+        self.resize(900, 670)
         self.setMinimumSize(560, 400)
 
         root = QVBoxLayout(self)
         top = QHBoxLayout()
         lab = QLabel("多模型训练对比")
+        lab.setProperty("kind", "title")
         top.addWidget(lab)
         top.addStretch(1)
         btn_close = QPushButton("关闭")
@@ -203,6 +194,8 @@ class CompareWindow(QDialog):
             self.tree.setColumnWidth(i, wd)
         for i in range(5):
             self.tree.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        self.tree.setShowGrid(False)
+        self.tree.setAlternatingRowColors(True)
         self.tree.verticalHeader().setVisible(False)
         self.tree.setSelectionBehavior(QTableWidget.SelectRows)
         self._fill_table()
@@ -222,7 +215,7 @@ class CompareWindow(QDialog):
         for ri, r in enumerate(self.rows):
             vals = [
                 str(r.get("model", "")).replace("\\", "/").rsplit("/", 1)[-1],
-                str(r.get("status", "")),
+                "成功" if r.get("ok") else "未完成",
                 fmt(r.get("map50")),
                 fmt(r.get("map95")),
                 fmt(r.get("elapsed"), 1) if r.get("elapsed") is not None else "-",

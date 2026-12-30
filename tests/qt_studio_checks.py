@@ -187,6 +187,22 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(w.logbox.isVisible())
         self.assertIn("error record", w.logbox.toPlainText())
 
+    def test_compact_workspaces_and_open_chart(self):
+        import qt_charts
+        w = self.w
+        w.resize(720, 520)
+        w._apply_win_scale()
+        for link, *_ in w.studio.links.values():
+            link.click()
+            self.app.processEvents()
+            self.assertLessEqual(w.width(), 720)
+        chart = qt_charts.CompareWindow(w, [], pal=w.pal)
+        self.addCleanup(chart.close)
+        w.apply_theme("light")
+        self.assertEqual(chart.c95.pal["background"], w.pal["background"])
+        w._set_progress("epoch", 3, 4)
+        self.assertEqual(w.percent.text(), "75%")
+
     def test_theme_switch(self):
         import qt_theme
         for mode in qt_theme.THEME_ORDER:

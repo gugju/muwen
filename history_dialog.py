@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
     QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from PySide6.QtGui import QColor
 from project_store import project_key
 
 STATUS = {"queued": "排队中", "running": "训练中", "success": "已完成", "failed": "失败",
@@ -122,13 +123,17 @@ class HistoryDialog(QDialog):
         for i, run in enumerate(self.rows):
             metrics = ["—" if run[k] is None else f"{run[k]:.4f}" for k in ("map50", "map95")]
             values = [run["queued"][:19].replace("T", " "),
-                      "④ 初训" if run["stage"] == "tab4" else "⑦ 二训",
+                      {"tab4": "④ 初训", "tab7": "⑦ 二训", "remote": "远程训练"}.get(run["stage"], run["stage"]),
                       "分割" if run["task"] == "segment" else "检测", Path(run["model"]).name,
                       STATUS.get(run["status"], run["status"]),
                       f"{run['elapsed']:.1f} s" if run["started"] and run["ended"] else "—", *metrics]
             for j, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setTextAlignment(Qt.AlignCenter)
+                if j == 4:
+                    tone = {"success": "success", "failed": "error", "running": "focus",
+                            "unconfirmed": "warning"}.get(run["status"], "muted")
+                    item.setForeground(QColor(self.host.pal[tone]))
                 item.setToolTip(run["model"] if j == 3 else value)
                 self.table.setItem(i, j, item)
         if self.rows:

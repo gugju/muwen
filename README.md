@@ -6,9 +6,11 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-6.5-brightgreen)
+![Version](https://img.shields.io/badge/Version-7.0-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
+
+**7.0（2026-12-30）** 项目、数据集、七步工作流、模型应用、传统学习、训练监控、部署与 Web 管理采用统一配色。训练历史区分远程训练，结果对比窗口随主题变化。[界面与快捷键](docs/ui-guide.md)
 
 **6.5（2026-12-30）** 训练监控新增四项指标卡、曲线悬停读数与双色实虚线对比。部署页展示导出规格，Web 管理端可切换六种外观和验证指标。
 
@@ -42,7 +44,7 @@
 
 **4.2（2026-12-08）**：④/⑦可对平铺的外部标注一键生成划分副本，④/⑤/⑦可选择其他目录的本地权重；YOLO 训练后生成[离线诊断与参数建议](docs/training-analysis.md)。版本变化见 [更新日志](CHANGELOG.md)。
 
-6.5 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+7.0 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -64,7 +66,7 @@
 
 ## 特性
 
-- 🖥️ **图形界面**：PySide6/Qt，7 个页签，5 套主题，窗口三档自适应，主动作/停止按钮分色
+- 🖥️ **图形界面**：PySide6/Qt，七步训练、五套配色与跟随系统，窗口三档自适应，主动作/停止按钮分色
 - 🏷️ **可选外部标注软件**：labelImg 标矩形框；Labelme 标矩形或多边形，保存关闭后自动读取结果
 - 🔀 **任务与格式选择**：训练时选择检测 / SEG，模型按任务切换并分别记忆；训练数据另存副本，原标注保留
 - 📂 **外部数据集**：图片/标签目录独立选择，自动识别 YAML/TXT 类别，开训前检查配对；保留现有 train/val 划分，原文件不改动
@@ -86,6 +88,8 @@
 ```
 
 ## 快速开始
+
+新配置默认石墨蓝，已有配置保留主题选择。请保留 web_console/themes.json。见[工作台与快捷键](docs/ui-guide.md)。
 
 ### 环境要求
 
@@ -167,12 +171,14 @@ python yolo_tool.py
 ├── live_worker.py      # 独立环境中的模型加载、USB/视频推理及停止协议
 ├── image_annotations.py # 单图/文件夹自动标注、原编号导出、进度和独立输出
 ├── live_events.py      # 当前帧数量、出现事件规则与原子留档
-├── qt_theme.py         # Qt 主题
+├── qt_theme.py         # Qt 主题和图标
+├── web_console/        # 浏览器控制台和桌面共用主题表，运行时需要保留
+├── studio.py           # 项目概览与导航
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 6.5 中文技术文档
-├── TECH_DOC.en.md      # 6.5 English technical documentation
+├── TECH_DOC.zh-CN.md   # 7.0 中文技术文档
+├── TECH_DOC.en.md      # 7.0 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）

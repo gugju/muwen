@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v6.5 (2026-12-30) — 实验监控与部署控制台
+版本: v7.0 (2026-12-30) — 统一视觉工作台
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -24,7 +24,7 @@ import subprocess
 import sys
 import threading
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
@@ -61,7 +61,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v6.5"
+APP_VERSION = "v7.0"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -276,6 +276,7 @@ class App(QMainWindow):
         self.theme_mode = qt_theme.normalize_mode(
             self.get_ui_cfg().get("theme", "dark"))
         self.pal = qt_theme.get_palette(self.theme_mode)
+        self.setWindowIcon(qt_theme.make_icon("logo", self.pal["focus"], 32))
         self._tier = qt_theme.tier_for(self.width())
 
         self._build_ui()
@@ -321,6 +322,7 @@ class App(QMainWindow):
         mode = qt_theme.normalize_mode(mode or self.theme_mode)
         self.theme_mode = mode
         self.pal = qt_theme.get_palette(mode)
+        self.setWindowIcon(qt_theme.make_icon("logo", self.pal["focus"], 32))
         if mode == "system":
             self._theme_timer.start()
         else:
@@ -344,6 +346,9 @@ class App(QMainWindow):
         self._render_steps()
         self.studio.restyle()
         self.library.grid.reflow.start(30)
+        self.monitor.plot.update()
+        for chart in self.findChildren(qt_charts.MetricBarChart):
+            chart.apply_palette(self.pal)
         self.log(f"已切换到{self.pal['label']}主题")
 
     def on_theme_combo(self, text):
@@ -540,7 +545,7 @@ class App(QMainWindow):
         if li and os.path.isfile(li):
             self.log(f"labelImg: {li}")
         else:
-            self.log("[警告] 未找到 labelImg，标注功能不可用。\n"
+            self.log("[警告] 未找到 labelImg，可在数据集页导入副本后使用内置标注。\n"
                      "       可在页签③点『自动检测路径』或手动浏览选择", error=True)
 
     # ---------------- 基础设施 ---------------- #
@@ -576,8 +581,12 @@ class App(QMainWindow):
     def _rebuild_log(self):
         """主题切换后按当前配色重绘全部日志（HTML 颜色是写死的，需重写）"""
         self.logbox.clear()
-        for msg, err in self._log_entries:
-            self._append_log_html(msg, err)
+        self.logbox.setUpdatesEnabled(False)
+        try:
+            for msg, err in self._log_entries:
+                self._append_log_html(msg, err)
+        finally:
+            self.logbox.setUpdatesEnabled(True)
 
     def _call_ui(self, fn, *args, **kwargs):
         """工作线程到主线程的唯一通道：入队即可，绝不直接碰 Qt 控件"""
@@ -971,14 +980,19 @@ class App(QMainWindow):
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
-        self.progress.setFixedHeight(12)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(6)
         footer = QHBoxLayout()
         footer.setContentsMargins(10, 0, 10, 6)
         self.status_label = mk_label(central, "空闲", "status")
         self.status_label.setMinimumWidth(0)
+        self.progress.setAccessibleName("当前任务进度")
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         footer.addWidget(self.status_label, 2)
         footer.addWidget(self.progress, 1)
+        self.percent = mk_label(central, "", "muted")
+        footer.addWidget(self.percent)
+        self.progress.valueChanged.connect(lambda value: self.percent.setText(f"{value}%" if value else ""))
         footer.addWidget(self.log_search)
         footer.addWidget(self.errors_only)
         footer.addWidget(self.log_toggle)

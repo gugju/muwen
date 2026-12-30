@@ -286,6 +286,9 @@ QLabel[kind="compare"] {{ color: {pal['compare']}; }}
 QLabel[kind="success"] {{ color: {pal['success']}; }}
 QLabel[kind="error"] {{ color: {pal['error']}; }}
 QLabel[kind="number"] {{ font: bold {page}pt "Consolas"; color: {fg}; }}
+QLabel[tone="accent"] {{ color: {pal['focus']}; }}
+QLabel[tone="warn"] {{ color: {pal['warning']}; }}
+QLabel[tone="muted"] {{ color: {muted}; }}
 QLabel[kind="section"] {{ font-size: {base+1}pt; font-weight: bold; }}
 QFrame#panel {{ background: {surf}; border-radius: 10px; }}
 QFrame#header {{ border-bottom: 1px solid {border}; }}
@@ -513,7 +516,7 @@ QProgressBar::chunk {{
 }}
 QTableWidget, QTreeWidget {{
     background: {surf};
-    alternate-background-color: {pal['tab_bg']};
+    alternate-background-color: {bg};
     color: {fg};
     border: 1px solid {border};
     gridline-color: {border};
@@ -601,49 +604,28 @@ def seg_style(pal: dict, tier: str, selected: bool) -> str:
 
 
 def metric_card(pal: dict, label, value, badge=None, tone: str = "normal"):
-    """指标卡片（方案02 大数字卡）：小标签 + 大数字 + 可选胶囊徽标。
-
-    tone: normal=前景色 / accent=强调色 / warn=危险色 / muted=弱化色
-    """
+    """Semantic styles are inherited so open charts follow theme changes."""
     from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
-    pal = pal or {}
-    surface = pal.get("surface", "#FFFFFF")
-    border = pal.get("border", "#E2E8F0")
-    muted = pal.get("muted", "#666666")
-    fg = pal.get("foreground", "#000000")
-    tone_color = {
-        "accent": pal.get("focus", fg),
-        "warn": pal.get("warning", fg),
-        "muted": muted,
-    }.get(tone, fg)
-
     card = QFrame()
-    card.setObjectName("metric")
-    card.setStyleSheet(
-        f"QFrame#metric {{ background: {surface}; border: 1px solid {border};"
-        f" border-radius: 10px; }}"
-        f"QFrame#metric QLabel {{ background: transparent; border: none; }}")
+    card.setObjectName("panel")
     v = QVBoxLayout(card)
     v.setContentsMargins(12, 8, 12, 10)
     v.setSpacing(2)
 
     top = QHBoxLayout()
     lb = QLabel(str(label))
-    lb.setStyleSheet(f"color: {muted}; font-size: 9pt;")
+    lb.setProperty("kind", "muted")
     top.addWidget(lb)
     top.addStretch(1)
     if badge:
         bd = QLabel(str(badge))
-        bd.setStyleSheet(
-            f"background: {pal.get('badge_bg', '#EEEEEE')};"
-            f" color: {pal.get('badge_fg', fg)}; border-radius: 8px;"
-            f" padding: 1px 8px; font-size: 8pt;")
+        bd.setProperty("kind", "badge")
         top.addWidget(bd)
     v.addLayout(top)
 
     val = QLabel(str(value))
-    val.setStyleSheet(
-        f"color: {tone_color}; font-size: 20pt; font-weight: bold;")
+    val.setProperty("kind", "number")
+    val.setProperty("tone", tone)
     v.addWidget(val)
     return card

@@ -1,6 +1,6 @@
-# YOLO 数据集工具箱 6.5 — 技术文档（中文）
+# YOLO 数据集工具箱 7.0 — 技术文档（中文）
 
-软件版本：**6.5**；文档日期：2026-12-30；保留历史 `v4.1` 和 `v4.0` 标签。
+软件版本：**7.0**；文档日期：2026-12-30；保留历史 `v4.1` 和 `v4.0` 标签。
 
 面向部署、维护与二次开发。本文以当前 Qt 实现为准，不将旧 tkinter 描述视为现行架构。[English](TECH_DOC.en.md) · [使用说明](README.md) · [更新日志](CHANGELOG.md)。
 
@@ -33,6 +33,8 @@ Qt 主线程更新控件，重型计算在所选 Python 子进程运行。任务
 **v6.4** 标注编辑器支持 F11 全屏、数字键选工具、隐藏标注、目标列表与画布联动。模型应用和传统学习支持专注预览，视频控制栏独立于图像区域。
 
 **v6.5** 训练监控新增四项指标卡、曲线悬停读数与双色实虚线对比。部署页展示导出规格，Web 管理端可切换六种外观和验证指标。
+
+**v7.0** 项目、数据集、七步工作流、模型应用、传统学习、训练监控、部署与 Web 管理采用统一配色。训练历史区分远程训练，结果对比窗口随主题变化。[界面与快捷键](docs/ui-guide.md)
 
 ## 2. 环境与部署
 
@@ -96,7 +98,7 @@ flowchart TD
 | `image_annotations.py` / `opencv_annotations.py` | 图片自动标注；HighGUI人工框编辑 |
 | `classic_page.py` / `classic_worker.py` / `classic_ml.py` | SVM工作区、协议、算法 |
 | `classic_preprocessing.py` | 轻量参数契约、颜色/灰度分支与定位轮廓过滤；重型依赖延迟加载 |
-| `qt_theme.py` / `qt_charts.py` | 五主题、图标、检测/SEG训练指标对比 |
+| `qt_theme.py` / `qt_charts.py` | 五套配色、跟随系统、图标、检测/SEG训练指标对比。共享颜色表位于 web_console/themes.json |
 
 `realtime_panel.py`、`realtime_job.py`、`realtime_core.py` 是未接入当前 GUI 的早期实现，其规则/存储结构不代表现行实时检测。`yolo_tool_tk.py` 和旧 `ui_*` 是历史留档。
 
@@ -247,7 +249,7 @@ Qt/torch检查分进程，避免本机DLL顺序冲突。`docs/run_legacy_qt_smok
 
 ## 12. 版本与维护
 
-6.5 功能版验证后本地提交；保留 `v4.1`，`v4.0` 仍指向 `259fa87`，不移动旧标签、不创建 GitHub Release 页面。程序版本、README 徽标、双语文档、CHANGELOG 同步，递增边界不清楚先确认。
+7.0 功能版验证后本地提交；保留 `v4.1`，`v4.0` 仍指向 `259fa87`，不移动旧标签、不创建 GitHub Release 页面。程序版本、README 徽标、双语文档、CHANGELOG 同步，递增边界不清楚先确认。
 
 验证后先本地提交，远程需明确授权；保留无关用户改动、原标签、冻结资料。修改任务入口同时复核互斥/停止/失败输出、类别编号、坐标及备份。
 

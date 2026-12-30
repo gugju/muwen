@@ -142,6 +142,8 @@ for path in sys.argv[1:]:
         assert data["status"] == "success" and data["points"][-1]["epoch"] == 1, new._log_entries[-20:]
         assert data["history"][0]["status"] == "success"
         assert new.store.history(project)[0]["stage"] == "remote"
+        dlg.reload()
+        assert dlg.table.item(0, 1).text() == "远程训练"
         api("start", dict(epochs=3, nonce=data["nonce"]))
         page.poll()
         api("stop", dict(nonce=api("state")["nonce"]))

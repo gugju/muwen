@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 6.5 — Technical Documentation (English)
+# YOLO Dataset Toolkit 7.0 — Technical Documentation (English)
 
-Application version: **6.5**; document date: 2026-12-30. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **7.0**; document date: 2026-12-30. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -33,6 +33,8 @@ Qt widgets update on the GUI thread; heavy computation runs in the selected Pyth
 **v6.4** Native fullscreen review, tool shortcuts, coordinated object selection, and focus mode in both model workspaces.
 
 **v6.5** Metric cards, hover readouts, dashed comparison curves, export specifications and a theme-aware web dashboard.
+
+**v7.0** Unified desktop and web themes across project navigation, data review, training, deployment, history and charts. Remote runs are identified separately.
 
 ## 2. Environment and Deployment
 
@@ -95,7 +97,7 @@ flowchart TD
 | `image_annotations.py` / `opencv_annotations.py` | Image auto-labeling; HighGUI manual boxes |
 | `classic_page.py` / `classic_worker.py` / `classic_ml.py` | SVM workspace, protocol, algorithms |
 | `classic_preprocessing.py` | Lightweight parameter contract, color/grayscale branches and localization contour filtering; lazy heavy imports |
-| `qt_theme.py` / `qt_charts.py` | Five themes, icons, detect/SEG training comparisons |
+| `qt_theme.py` / `qt_charts.py` | Five palettes plus system mode, icons and detect/SEG comparisons. Keep web_console/themes.json with the desktop application. |
 
 `realtime_panel.py`, `realtime_job.py`, and `realtime_core.py` are early implementations not connected to the current GUI. Their rules/storage do not describe active live inference. `yolo_tool_tk.py` and old `ui_*` modules are archives.
 
@@ -246,7 +248,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 6.5 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 7.0 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 
