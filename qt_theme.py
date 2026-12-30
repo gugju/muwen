@@ -491,7 +491,7 @@ QComboBox[classicParameter="true"]:disabled,
 QCheckBox[classicParameter="true"]:disabled {{
     color: {muted};
 }}
-QTextEdit#logbox {{
+QTextEdit#logbox, QPlainTextEdit#logbox {{
     background: {pal["log_bg"]};
     color: {pal["log_fg"]};
     border: 1px solid {border};

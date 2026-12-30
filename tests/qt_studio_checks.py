@@ -119,7 +119,16 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(ed.shapes)
         ed.redo()
         self.assertTrue(ed.save())
-        ed.selected = 0
+        ed.objects.setCurrentRow(0)
+        self.assertEqual(ed.selected, 0)
+        self.assertIn("\n尺寸", ed.bounds_text.text())
+        ed.hide_marks.setChecked(True)
+        ed.remove()
+        self.assertTrue(ed.shapes)
+        ed.hide_marks.setChecked(False)
+        ed.toggle_full()
+        self.assertTrue(ed.isFullScreen())
+        ed.toggle_full()
         ed.remove()
         self.assertFalse(ed.shapes)
         ed.mode.setCurrentIndex(2)
@@ -151,6 +160,16 @@ class StudioTests(unittest.TestCase):
         v = w._train_vars["tab4"]
         v["preset"].activated.emit(1)
         self.assertEqual(v["epochs"].value(), 3)
+
+    def test_focus_preview(self):
+        for index, page, panel in [(1, self.w.live_page, self.w.live_page.settings_scroll),
+                                   (2, self.w.classic_page, self.w.classic_page.controls_scroll)]:
+            self.w._switch_workspace(index)
+            page.focus_preview.click()
+            self.assertTrue(panel.isHidden())
+            self.assertTrue(page.preview.isVisible())
+            page.focus_preview.click()
+            self.assertFalse(panel.isHidden())
 
     def test_shared_log(self):
         w = self.w

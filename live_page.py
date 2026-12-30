@@ -22,6 +22,7 @@ class VideoPreview(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.toolbar = None
         self.image = QImage()
         self.message = "选择模型和输入源，再开始检测\n画面中的数字是模型类别编号"
         self.setMinimumSize(300, 170)
@@ -29,15 +30,16 @@ class VideoPreview(QWidget):
 
     def paintEvent(self, _event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#101820"))
+        painter.fillRect(self.rect(), QColor("#17191C"))
+        area = self.rect().adjusted(0, 0, 0, -58 if self.toolbar else 0)
         if self.image.isNull():
             painter.setPen(QColor("#BBC9D3"))
-            painter.drawText(self.rect().adjusted(15, 15, -15, -15), Qt.AlignCenter | Qt.TextWordWrap, self.message)
+            painter.drawText(area.adjusted(15, 15, -15, -15), Qt.AlignCenter | Qt.TextWordWrap, self.message)
         else:
-            size = self.image.size().scaled(self.size(), Qt.KeepAspectRatio)
-            target = self.rect()
+            size = self.image.size().scaled(area.size(), Qt.KeepAspectRatio)
+            target = area.adjusted(0, 0, 0, 0)
             target.setSize(size)
-            target.moveCenter(self.rect().center())
+            target.moveCenter(area.center())
             painter.drawImage(target, self.image)
 
 
@@ -100,6 +102,9 @@ class LivePage(QWidget):
         heading.addStretch()
         self.state = label("尚未连接", "badge")
         heading.addWidget(self.state)
+        self.focus_preview = QPushButton("专注预览")
+        self.focus_preview.setCheckable(True)
+        heading.addWidget(self.focus_preview)
         layout.addLayout(heading)
         self.subtitle = label("本地模型 → USB / 视频 → 当前数量 → 出现事件留档", "muted")
         layout.addWidget(self.subtitle)
@@ -285,7 +290,7 @@ class LivePage(QWidget):
         stage_layout.setSizeConstraint(QLayout.SetMinimumSize)
         stage_layout.setContentsMargins(8, 0, 0, 0)
         self.preview = VideoPreview()
-        stage_layout.addWidget(self.preview, 3)
+        stage_layout.addWidget(self.preview, 5)
         self.telemetry = label("等待开始 · 数量不是累计值", "muted")
         stage_layout.addWidget(self.telemetry)
         self.notice = label("未保存事件", "info")
@@ -295,7 +300,7 @@ class LivePage(QWidget):
         count_group = QGroupBox("当前画面数量")
         self.count_group = count_group
         count_layout = QVBoxLayout(count_group)
-        self.total = label("—", "pagetitle")
+        self.total = label("—", "number")
         count_layout.addWidget(self.total)
         self.counts = self._table(["类别", "数量"])
         count_layout.addWidget(self.counts)
@@ -329,7 +334,15 @@ class LivePage(QWidget):
         split.addWidget(self.stage_scroll)
         split.setStretchFactor(1, 1)
         split.setSizes([290, 690])
-        actions = QHBoxLayout()
+        toolbar = QFrame(self.preview)
+        toolbar.setObjectName("panel")
+        self.preview.toolbar = toolbar
+        overlay = QVBoxLayout(self.preview)
+        overlay.setContentsMargins(4, 0, 4, 6)
+        overlay.addStretch()
+        overlay.addWidget(toolbar, 0, Qt.AlignHCenter)
+        actions = QHBoxLayout(toolbar)
+        actions.setContentsMargins(8, 6, 8, 6)
         self.start_button = QPushButton("开始检测")
         self.start_button.setProperty("kind", "primary")
         self.start_button.clicked.connect(self.start_detection)
@@ -341,10 +354,14 @@ class LivePage(QWidget):
         self.open_button.clicked.connect(self.open_output)
         actions.addWidget(self.start_button)
         actions.addWidget(self.stop_button)
-        actions.addStretch()
-        actions.addWidget(self.open_button)
-        layout.addLayout(actions)
-        self.error = label("", "warn")
+        heading.insertWidget(2, self.open_button)
+
+        def focus(on):
+            scroll.setVisible(not on)
+            detail_split.setVisible(not on)
+            self.focus_preview.setText("恢复面板" if on else "专注预览")
+        self.focus_preview.toggled.connect(focus)
+        self.error = label("", "error")
         self.error.setTextFormat(Qt.PlainText)
         self.error.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.error.setVisible(False)
