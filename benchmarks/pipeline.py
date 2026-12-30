@@ -13,6 +13,7 @@ from PySide6.QtGui import QImage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dataset_library as library
+import vision_backend
 from live_worker import encode_jpeg
 
 
@@ -54,11 +55,17 @@ def main():
             assert ok
             (root / f"{i:05}.jpg").write_bytes(data)
             (root / f"{i:05}.txt").write_text("0 0.5 0.5 0.3 0.4\n")
+        vision_backend.CACHE = root / "cache"
+        print("backend:", "Rust" if vision_backend.native else "Python")
         dataset = library.inspect(root)
         assert len(dataset.samples) == args.images and dataset.distribution["nut"] == args.images
         measure(f"scan {args.images}", lambda: library.inspect(root), args.repeat)
         rows = dataset.samples[:24]
-        measure(f"preview {len(rows)}", lambda: [library.preview(r, (178, 214)) for r in rows], args.repeat)
+        start = time.perf_counter()
+        for row in rows:
+            library.preview(row, (178, 214))
+        print(f"cold {len(rows)}: {(time.perf_counter() - start)*1000:.2f} ms")
+        measure(f"warm preview {len(rows)}", lambda: [library.preview(r, (178, 214)) for r in rows], args.repeat)
 
 
 if __name__ == "__main__":

@@ -26,3 +26,9 @@ desktop.ini
 # 项目和训练历史（本机）
 /projects.sqlite3
 /projects.sqlite3-*
+
+# Optional native accelerators and build products
+/rust/target/
+/native-bin/
+*.pyd
+*.whl

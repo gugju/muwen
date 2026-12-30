@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import vision_backend
 import os
 import shutil
 import time
@@ -124,11 +125,9 @@ def read_annotation(image, source, names, source_format="auto", *, verified_size
             for lineno, line in enumerate(source.read_text(encoding="utf-8-sig").splitlines(), 1):
                 if not line.strip() or line.lstrip().startswith("#"):
                     continue
-                fields = line.split()
-                cls = int(fields[0])
+                cls, coords = vision_backend.label(line)
                 if not 0 <= cls < len(names):
                     raise AnnotationError(f"第 {lineno} 行类别编号越界: {cls}")
-                coords = [float(v) for v in fields[1:]]
                 if any(not math.isfinite(v) or v < 0 or v > 1 for v in coords):
                     raise AnnotationError(f"第 {lineno} 行坐标必须为 0~1 的有限数值")
                 if len(coords) == 4:

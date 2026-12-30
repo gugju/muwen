@@ -3,7 +3,7 @@
 """
 YOLO数据集工具箱 —— GUI 主程序（Qt 版）
 ================================
-版本: v7.1 (2026-12-30) — 预览与数据扫描基准
+版本: v7.4 (2026-12-30) — Rust 数据引擎与缩略图缓存
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -61,7 +61,7 @@ from workflow_status import WorkflowStatus, scan_project
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v7.1"
+APP_VERSION = "v7.4"
 
 STEP_TITLES = [
     "① 视频抽帧",

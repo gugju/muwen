@@ -1,0 +1,12 @@
+[package]
+name = "vision-native"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "vision_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.24.2", features = ["extension-module", "abi3-py311", "generate-import-lib"] }
+vision-core = { path = "../vision-core" }

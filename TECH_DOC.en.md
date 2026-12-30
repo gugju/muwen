@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 7.1 — Technical Documentation (English)
+# YOLO Dataset Toolkit 7.4 — Technical Documentation (English)
 
-Application version: **7.1**; document date: 2026-12-30. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **7.4**; document date: 2026-12-30. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -37,6 +37,8 @@ Qt widgets update on the GUI thread; heavy computation runs in the selected Pyth
 **v7.0** Unified desktop and web themes across project navigation, data review, training, deployment, history and charts. Remote runs are identified separately.
 
 **v7.1** Defer JPEG preview encoding until publication, reuse verified image dimensions and add a synthetic benchmark.
+
+**v7.4** Optional PyO3 backend for parallel file hashing, YOLO parsing and cached thumbnails with Python fallback.
 
 ## 2. Environment and Deployment
 
@@ -250,7 +252,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 7.1 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 7.4 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

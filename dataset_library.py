@@ -12,6 +12,7 @@ import uuid
 from PIL import Image, ImageDraw
 import annotation_io as aio
 import dataset_sources
+import vision_backend as backend
 
 
 @dataclass
@@ -33,8 +34,8 @@ class Sample:
     def review_path(self):
         return self.labels / ".review" / (self.image.name + ".json")
 
-    def signature(self, names):
-        source = aio.source_for(self.image, self.labels)
+    def signature(self, names, *, scanning=False):
+        source = self.source if scanning else aio.source_for(self.image, self.labels)
         digest = hashlib.sha256(json.dumps([self.fingerprint, names]).encode())
         for path in dict.fromkeys([source, self.target]):
             if path and path.is_file():
@@ -86,11 +87,10 @@ def save_review(data, row, shapes):
         raise ValueError("当前样本无法编辑")
     if not row.target.resolve().is_relative_to(data.root) or not row.review_path.resolve().is_relative_to(data.root):
         raise ValueError("标注路径越出数据集")
-    with row.image.open("rb") as stream:
-        if (hashlib.file_digest(stream, "sha256").hexdigest() != row.fingerprint
-                or dataset_sources.read_class_file(data.classes) != data.names
-                or row.signature(data.names) != row.revision):
-            raise ValueError("文件已发生变化，请刷新数据集，避免覆盖其他修改。")
+    if (backend.fingerprint(row.image) != row.fingerprint
+            or dataset_sources.read_class_file(data.classes) != data.names
+            or row.signature(data.names) != row.revision):
+        raise ValueError("文件已发生变化，请刷新数据集，避免覆盖其他修改。")
     text, _ = aio.annotation_text(row.image, shapes, aio.image_size(row.image), data.names,
                                   "yolo_auto", row.labels)
     aio._replace_with_backup(row.target, text)
@@ -121,28 +121,27 @@ def inspect(root, remaining=False, cancelled=lambda: False):
     scores = _scores(root)
     seen = {}
     for split in splits:
-        for path in aio.images_in(images / split):
+        for path, digest, source in backend.scans(aio.images_in(images / split), cancelled, labels / split):
             if cancelled():
                 raise InterruptedError("扫描已取消")
             sample = Sample(path, labels / split, split)
             data.samples.append(sample)
             try:
-                with path.open("rb") as stream:
-                    sample.fingerprint = hashlib.file_digest(stream, "sha256").hexdigest()
+                sample.fingerprint = digest or backend.fingerprint(path)
                 if sample.fingerprint in seen:
                     seen[sample.fingerprint].duplicate = sample.duplicate = True
                 seen[sample.fingerprint] = sample
                 with Image.open(path) as image:
                     size = image.size
                     image.verify()
-                sample.source = aio.source_for(path, sample.labels)
+                sample.source = source if backend.native else aio.source_for(path, sample.labels)
                 if path.stem.casefold() == "classes":
                     raise ValueError("图片名与 classes.txt 冲突，请重命名")
                 if sample.source:
                     sample.shapes, _ = aio.read_annotation(path, sample.source, names, verified_size=size)
                     sample.state = "已标注" if sample.shapes else "背景"
                 sample.score = scores.get(path.relative_to(root).as_posix(), scores.get(path.name))
-                sample.revision = sample.signature(names)
+                sample.revision = sample.signature(names, scanning=True)
                 sample.reviewed = _metadata(sample.review_path).get("revision") == sample.revision
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
                 sample.state, sample.problem = "异常", str(exc)
@@ -150,10 +149,7 @@ def inspect(root, remaining=False, cancelled=lambda: False):
 
 
 def preview(row, size=(176, 110)):
-    with Image.open(row.image) as image:
-        width, height = image.size
-        image.thumbnail(size)
-        result = image.convert("RGB")
+    (width, height), result = backend.thumbnail(row.image, size)
     draw = ImageDraw.Draw(result)
     for shape in row.shapes:
         points = [(x * result.width / width, y * result.height / height) for x, y in shape.points]
@@ -184,9 +180,8 @@ def copy_set(data, destination, samples=None, snapshot=False, note="", names=Non
             out = stage / "images" / row.split / row.image.name
             out.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(row.image, out)
-            with out.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != row.fingerprint:
-                    raise ValueError("扫描后图片已变化，请刷新再试")
+            if backend.fingerprint(out) != row.fingerprint:
+                raise ValueError("扫描后图片已变化，请刷新再试")
             label_dir = stage / "labels" / row.split
             label_dir.mkdir(parents=True, exist_ok=True)
             label_hash = None
