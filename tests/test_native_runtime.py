@@ -32,6 +32,31 @@ class NativeRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "改变"):
             live_worker.validate_options(dict(self.options, expected_signature=signature))
 
+    def test_onnx_devices(self):
+        for device in ("cpu", "auto", "0", "cuda:0", "tensorrt:1"):
+            live_worker.validate_options(dict(self.options, device=device))
+        for device in ("tensorrt:-1", "gpu", "cuda:", "tensorrt:00"):
+            with self.assertRaisesRegex(ValueError, "设备"):
+                live_worker.validate_options(dict(self.options, device=device))
+
+    def test_local_path_override_is_scoped(self):
+        root = self.model.parent
+        (root / "tensorrt-path.txt").write_text(str(root), encoding="utf-8-sig")
+        with patch.object(runtime, "BIN", root), patch.dict("os.environ", TENSORRT_ROOT=""):
+            self.assertEqual(runtime.runtime_env(root / "a/b/onnxruntime.dll")["TENSORRT_ROOT"], str(root))
+            self.assertEqual(runtime.os.environ["TENSORRT_ROOT"], "")
+        with patch.object(runtime, "BIN", root), patch.dict("os.environ", TENSORRT_ROOT="explicit"):
+            self.assertEqual(runtime.runtime_env(root / "a/b/onnxruntime.dll")["TENSORRT_ROOT"], "explicit")
+
+    def test_probe_failure_keeps_cpu_available(self):
+        with patch.object(runtime, "runtime_dll", return_value=self.model), patch.object(
+                runtime.subprocess, "run", side_effect=OSError("missing")):
+            hw = runtime.probe_hardware()
+            self.assertEqual(hw["gpus"], [])
+            self.assertFalse(hw["cuda"])
+            self.assertIsNone(hw["tensorrt"])
+            self.assertTrue(hw["issues"])
+
     def test_no_automatic_download_or_guessing(self):
         self.file.unlink()
         with self.assertRaisesRegex(ValueError, "manifest"):

@@ -7,6 +7,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
+import time
 
 from vision_backend import BIN
 
@@ -26,6 +28,36 @@ def runtime_dll():
     if not dll.is_file():
         raise ValueError("当前推理环境缺少 onnxruntime.dll")
     return dll
+
+
+def runtime_env(dll):
+    """Only the native child should see the CUDA and TensorRT DLL search paths."""
+    env = os.environ.copy()
+    site = dll.parents[2]
+    paths = [dll.parent, site / "torch/lib", site / "tensorrt_libs"]
+    pointer = BIN / "tensorrt-path.txt"
+    if not env.get("TENSORRT_ROOT") and pointer.is_file():
+        try:
+            root = Path(pointer.read_text("utf-8-sig").strip())
+            if root.is_absolute() and root.is_dir():
+                env["TENSORRT_ROOT"] = str(root)
+        except (OSError, UnicodeError):
+            pass
+    env["PATH"] = os.pathsep.join([*(str(p) for p in paths if p.is_dir()), env.get("PATH", "")])
+    return env
+
+
+def probe_hardware():
+    dll = runtime_dll()
+    try:
+        result = subprocess.run([str(EXE), "--probe", "--ort", str(dll)], cwd=BIN,
+                                capture_output=True, env=runtime_env(dll), timeout=30,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if result.returncode:
+            raise ValueError(result.stderr.decode("utf8", "replace")[-500:])
+        return json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return dict(gpus=[], cuda=False, tensorrt=None, issues=[f"硬件检测失败，请检查原生组件 {exc}"])
 
 
 def bundle_info(model):
@@ -56,6 +88,8 @@ def package_runtime(bundle, gpu=False):
     for name in ("LICENSE", "ThirdPartyNotices.txt"):
         shutil.copyfile(dll.parent.parent / name, bundle / ("onnxruntime-" + name))
     if gpu:
+        if not (dll.parent / "onnxruntime_providers_cuda.dll").is_file():
+            raise ValueError("附带 NVIDIA 组件需要在导出环境安装 onnxruntime-gpu")
         for provider in ("shared", "cuda", "tensorrt"):
             name = f"onnxruntime_providers_{provider}.dll"
             if provider == "tensorrt" and not (dll.parent / name).exists():
@@ -81,15 +115,12 @@ class LiveOnnx:
         self.task, self.names = info["task"], info["names"]
         self.process = None
 
-    def start(self, options):
+    def start(self, options, stop=None, progress=None):
         device = options.get("device", "").strip() or "cpu"
         if device.isdecimal():
-            device = "cuda:" + device
-        env = os.environ.copy()
+            device = "cuda:" + str(int(device))
         dll = runtime_dll()
-        # Load the installed runtime, never execute a program supplied by a selected dataset.
-        if device != "cpu":
-            env["PATH"] = os.pathsep.join([str(dll.parent), str(dll.parents[2] / "torch/lib"), env["PATH"]])
+        env = runtime_env(dll) if device != "cpu" else os.environ.copy()
         self.errors = tempfile.TemporaryFile()
         try:
             self.process = subprocess.Popen(
@@ -97,8 +128,33 @@ class LiveOnnx:
                  "--conf", str(options["conf"]), "--device", device],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, env=env, cwd=BIN,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            if not self._read().get("ready"):
-                raise RuntimeError("Rust 推理引擎没有就绪")
+            done = threading.Event()
+
+            def monitor():
+                started = time.monotonic()
+                next_update = 0
+                while not done.wait(0.2):
+                    elapsed = int(time.monotonic() - started)
+                    if elapsed >= 900 or (stop is not None and stop.is_set()):
+                        self.process.kill()
+                        return
+                    if progress and elapsed >= next_update:
+                        progress(elapsed)
+                        next_update = elapsed + 3
+
+            watcher = threading.Thread(target=monitor, daemon=True)
+            watcher.start()
+            try:
+                hello = self._read()
+            finally:
+                done.set()
+                watcher.join()
+            if not hello.get("ready") or "cache" not in hello:
+                raise RuntimeError("需要 v8.1 原生推理程序，请重新运行 build_native.ps1")
+            self.device = hello["device"]
+            self.cache = hello["cache"]
+            if device != "auto" and self.device != device:
+                raise RuntimeError("实际设备与请求设备不匹配")
         except BaseException:
             self.close()
             raise
@@ -107,7 +163,8 @@ class LiveOnnx:
         data = self.process.stdout.readline(1024 * 1024)
         if not data:
             self.errors.seek(max(0, self.errors.seek(0, 2) - 1200))
-            raise RuntimeError("Rust ONNX 推理失败 " + self.errors.read().decode("utf8", "replace"))
+            detail = self.errors.read().decode("utf8", "replace")
+            raise RuntimeError("Rust ONNX 推理失败，请检查设备依赖或切换 CPU。 " + detail)
         return json.loads(data)
 
     def detect(self, frame):

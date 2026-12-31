@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
-    QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+    QSpinBox, QStackedWidget, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 
 class VideoPreview(QWidget):
@@ -147,7 +147,19 @@ class LivePage(QWidget):
         form.addRow("推理尺寸", self.sp_size)
         self.ed_device = QLineEdit()
         self.ed_device.setPlaceholderText("自动 / cpu / 0")
-        form.addRow("设备", self.ed_device)
+        self.device_stack = QStackedWidget()
+        self.cb_engine = QComboBox()
+        self.cb_engine.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cb_engine.setMinimumContentsLength(8)
+        self._onnx_choice = "auto"
+        self.cb_engine.currentIndexChanged.connect(self._engine_changed)
+        self.device_stack.addWidget(self.ed_device)
+        self.device_stack.addWidget(self.cb_engine)
+        form.addRow("设备", self.device_stack)
+        self.engine_info = label("", "muted")
+        self.engine_info.setWordWrap(True)
+        self.engine_info.hide()
+        form.addRow(self.engine_info)
         self.environment_button = QPushButton("设置 / 体检推理环境…")
         self.environment_button.clicked.connect(self.host.on_check_environment)
         form.addRow(self.environment_button)
@@ -502,6 +514,43 @@ class LivePage(QWidget):
         if path:
             self.ed_output.setText(path)
 
+    def _engine_changed(self):
+        choice = self.cb_engine.currentData()
+        if not choice:
+            return
+        self._onnx_choice = choice
+        self.engine_info.setText(self.cb_engine.currentData(Qt.ToolTipRole) or "")
+
+    def _show_engines(self, hardware):
+        self.device_stack.setCurrentWidget(self.cb_engine)
+        self.engine_info.show()
+        self.cb_engine.blockSignals(True)
+        self.cb_engine.clear()
+        reasons = "\n".join(hardware.get("issues", []))
+        choices = []
+        for gpu in hardware.get("gpus", []):
+            idx, name = gpu["id"], gpu["name"]
+            if hardware.get("tensorrt"):
+                choices.append((f"TensorRT · {idx}", f"tensorrt:{idx}", name + "\n首次构建较慢，之后复用缓存"))
+            if hardware.get("cuda"):
+                choices.append((f"CUDA · {idx}", f"cuda:{idx}", name))
+        choices.append(("CPU", "cpu", "使用处理器推理"))
+        automatic = ("自动", "auto", "优先使用 " + choices[0][0] + "\n" + choices[0][2])
+        for text, key, hint in [automatic, *choices]:
+            self.cb_engine.addItem(text, key)
+            self.cb_engine.setItemData(self.cb_engine.count()-1, hint, Qt.ToolTipRole)
+        index = self.cb_engine.findData(self._onnx_choice)
+        if index < 0:
+            self.cb_engine.addItem("原设备不可用", self._onnx_choice)
+            index = self.cb_engine.count()-1
+            self.cb_engine.setItemData(index, "请重新选择设备", Qt.ToolTipRole)
+            self.cb_engine.model().item(index).setEnabled(False)
+        self.cb_engine.setCurrentIndex(index)
+        self.cb_engine.blockSignals(False)
+        self.cb_engine.setToolTip(reasons or "读取模型类别时重新检测硬件")
+        self.engine_info.setToolTip(reasons)
+        self._engine_changed()
+
     def _invalidate_model(self, *_args):
         if self.is_running:
             return
@@ -512,6 +561,8 @@ class LivePage(QWidget):
             self._saved_image_model = self.metadata["signature"]["path"]
         self.metadata = None
         self.sp_size.setReadOnly(False)
+        self.device_stack.setCurrentWidget(self.ed_device)
+        self.engine_info.hide()
         self.count_keys = []
         self.class_list.clear()
         self.image_classes.clear()
@@ -521,9 +572,12 @@ class LivePage(QWidget):
         self.state.setText("请读取模型")
 
     def get_config(self):
+        pt = self.ed_device.text().strip()
+        onnx = self.device_stack.currentWidget() is self.cb_engine
         return dict(model=self.ed_model.text().strip(), source_kind=self.cb_source.currentData(),
                     camera=self.sp_camera.value(), video=self.ed_video.text().strip(),
-                    conf=self.sp_conf.value(), imgsz=self.sp_size.value(), device=self.ed_device.text().strip(),
+                    conf=self.sp_conf.value(), imgsz=self.sp_size.value(), device=self._onnx_choice if onnx else pt,
+                    pt_device=pt, onnx_device=self._onnx_choice,
                     cooldown=self.sp_cooldown.value(), output=self.ed_output.text().strip(),
                     image_source=self.ed_image.text().strip(), annotation_output=self.ed_annotation_output.text().strip(),
                     manual_classes=self.ed_manual_classes.text().strip(), manual_labels=self.ed_manual_labels.text().strip(),
@@ -539,7 +593,12 @@ class LivePage(QWidget):
         self.ed_video.setText(config.get("video", ""))
         self.sp_conf.setValue(float(config.get("conf", 0.25)))
         self.sp_size.setValue(int(config.get("imgsz", 640)))
-        self.ed_device.setText(config.get("device", ""))
+        legacy = config.get("device", "").strip()
+        self.ed_device.setText(config.get("pt_device", legacy if legacy.isdecimal() or legacy == "cpu" else ""))
+        prior = "auto"
+        if config.get("model", "").lower().endswith(".onnx"):
+            prior = "cuda:" + legacy if legacy.isdecimal() else legacy or "cpu"
+        self._onnx_choice = config.get("onnx_device", prior) or "auto"
         self.sp_cooldown.setValue(float(config.get("cooldown", 10)))
         self.ed_output.setText(config.get("output", ""))
         self._loaded_event_classes = config.get("event_classes", [])
@@ -608,6 +667,8 @@ class LivePage(QWidget):
                 self._invalidate_model()
                 raise ValueError("推理 Python 已改变，请重新读取模型")
             options = self.get_config()
+            if "manifest" in self.metadata["signature"] and not self.cb_engine.model().item(self.cb_engine.currentIndex()).isEnabled():
+                raise ValueError("之前使用的推理设备不可用，请重新选择设备")
             if not options["output"]:
                 raise ValueError("请选择事件保存目录")
             if options["source_kind"] == "video" and not Path(options["video"]).is_file():
@@ -780,7 +841,9 @@ class LivePage(QWidget):
             self.sp_size.setReadOnly("manifest" in signature)
             if "manifest" in signature:
                 self.sp_size.setValue(signature["imgsz"])
-            engine = "Rust ONNX · 默认 CPU，填 0 使用 GPU" if "manifest" in signature else Path(self.loaded_python).parent.name
+                if "hardware" in data or self.device_stack.currentWidget() is not self.cb_engine:
+                    self._show_engines(data.get("hardware", {}))
+            engine = "Rust ONNX" if "manifest" in signature else Path(self.loaded_python).parent.name
             self.class_list.clear()
             self.image_classes.clear()
             names = self.metadata["names"]
@@ -807,7 +870,20 @@ class LivePage(QWidget):
             for row, key in enumerate(self.count_keys):
                 self.counts.setItem(row, 0, QTableWidgetItem(f"#{key} {names[key]}"))
                 self.counts.setItem(row, 1, QTableWidgetItem("—"))
+        elif kind == "warming":
+            if not self._stopping:
+                self.state.setText(f"加载引擎 · {data['seconds']} 秒")
+                self.preview.message = "正在加载推理引擎…"
+                if self._onnx_choice.startswith("tensorrt:") or (
+                        self._onnx_choice == "auto" and self.cb_engine.findData("tensorrt:0") >= 0):
+                    self.preview.message = "首次构建 TensorRT 可能需要几分钟，可随时停止。"
+                self.preview.update()
         elif kind == "started":
+            if data.get("engine"):
+                engine = data["engine"].replace("tensorrt:", "TensorRT · ").replace("cuda:", "CUDA · ").replace("cpu", "CPU")
+                cache = {"built": "已构建缓存", "hit": "复用缓存", "none": "未生成缓存"}.get(data.get("cache"))
+                self.engine_info.setText(engine + ("  /  " + cache if cache else ""))
+
             self.session_dir = data["session_dir"]
             self._run_started = True
             self.state.setText("检测中")

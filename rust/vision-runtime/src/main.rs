@@ -1,3 +1,5 @@
+mod cache;
+mod hardware;
 mod yolo;
 use anyhow::{ensure, Context, Result};
 use image::RgbImage;
@@ -32,6 +34,7 @@ struct Engine {
     meta: Manifest,
     conf: f32,
     device: String,
+    cache: &'static str,
 }
 impl Engine {
     fn load(root: &Path, dll: &Path, device: String, conf: f32) -> Result<Self> {
@@ -62,6 +65,13 @@ impl Engine {
             "onnxruntime.dll missing"
         );
         ort::init_from(dll.to_string_lossy()).commit()?;
+        let hw = (device == "auto" || device.starts_with("tensorrt")).then(hardware::probe);
+        let device = if device == "auto" {
+            hw.as_ref().unwrap().best()
+        } else {
+            device
+        };
+        let mut cache = None;
         let mut builder = Session::builder()?.with_intra_threads(4)?;
         if device != "cpu" {
             let (kind, idx) = device.split_once(':').unwrap_or((&device, "0"));
@@ -69,9 +79,29 @@ impl Engine {
             ensure!(id >= 0, "invalid GPU index");
             let ep = match kind {
                 "cuda" => CUDAExecutionProvider::default().with_device_id(id).build(),
-                "tensorrt" => TensorRTExecutionProvider::default()
-                    .with_device_id(id)
-                    .build(),
+                "tensorrt" => {
+                    let hw = hw.as_ref().context("missing GPU information")?;
+                    let version = hw
+                        .tensorrt
+                        .with_context(|| format!("TensorRT unavailable: {:?}", hw.issues))?;
+                    let gpu = hw
+                        .gpus
+                        .iter()
+                        .find(|gpu| gpu.id == id)
+                        .context("missing NVIDIA GPU")?;
+                    let store = cache::Cache::open(&meta.sha256, gpu, version, dll)?;
+                    let dir = store.path.to_string_lossy();
+                    let ep = TensorRTExecutionProvider::default()
+                        .with_device_id(id)
+                        .with_max_workspace_size(1 << 30)
+                        .with_engine_cache(true)
+                        .with_engine_cache_path(&dir)
+                        .with_timing_cache(true)
+                        .with_timing_cache_path(&dir)
+                        .build();
+                    cache = Some(store);
+                    ep
+                }
                 _ => anyhow::bail!("device must be cpu, cuda:N or tensorrt:N"),
             };
             builder = builder.with_execution_providers([ep.error_on_failure()])?;
@@ -87,6 +117,10 @@ impl Engine {
             meta,
             conf,
             device,
+            cache: match cache {
+                Some(c) => c.finish()?,
+                None => "off",
+            },
         })
     }
 
@@ -120,7 +154,11 @@ impl Engine {
 fn stream(mut engine: Engine) -> Result<()> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
-    writeln!(output, "{}", json!({"ready":true,"device":engine.device}))?;
+    writeln!(
+        output,
+        "{}",
+        json!({"ready":true,"device":engine.device,"cache":engine.cache})
+    )?;
     output.flush()?;
     loop {
         let mut header = [0; 8];
@@ -151,12 +189,14 @@ fn main() -> Result<()> {
     let mut root = dir.to_owned();
     let mut dll = dir.join("onnxruntime.dll");
     let mut stream_mode = false;
+    let mut probe = false;
     let mut file = None;
     let mut conf = 0.25;
     let mut device = String::from("cpu");
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--probe" => probe = true,
             "--stream" => stream_mode = true,
             "--bundle" => root = PathBuf::from(args.next().context("missing bundle")?),
             "--ort" => dll = PathBuf::from(args.next().context("missing dll")?),
@@ -166,10 +206,17 @@ fn main() -> Result<()> {
             _ => anyhow::bail!("unexpected argument {arg}"),
         }
     }
+    hardware::configure_paths(dir, &dll)?;
+    if probe {
+        ensure!(dll.is_file(), "onnxruntime.dll missing");
+        ort::init_from(dll.to_string_lossy()).commit()?;
+        println!("{}", serde_json::to_string(&hardware::probe())?);
+        return Ok(());
+    }
     ensure!(conf > 0. && conf <= 1., "invalid threshold");
     ensure!(
         stream_mode != file.is_some(),
-        "usage: vision-runtime.exe IMAGE [--conf 0.25] [--device cpu|cuda:0|tensorrt:0]"
+        "usage: vision-runtime.exe IMAGE [--conf 0.25] [--device auto|cpu|cuda:0|tensorrt:0]"
     );
     let mut engine = Engine::load(&root, &dll, device, conf)?;
     if stream_mode {
@@ -180,6 +227,7 @@ fn main() -> Result<()> {
         .decode()?
         .into_rgb8();
     let mut result = engine.predict(&mut img, true)?;
+    result["cache"] = json!(engine.cache);
     result["names"] = json!(engine.meta.names);
     let output = root.join("predictions");
     fs::create_dir_all(&output)?;

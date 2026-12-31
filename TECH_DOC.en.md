@@ -1,6 +1,6 @@
-# YOLO Dataset Toolkit 8.0 — Technical Documentation (English)
+# YOLO Dataset Toolkit 8.1 — Technical Documentation (English)
 
-Application version: **8.0**; document date: 2026-12-31. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **8.1**; document date: 2026-12-31. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
 
@@ -43,6 +43,8 @@ The GUI thread updates Qt widgets. Training and PT inference run in Python subpr
 **v7.8** Rust ONNX detection and segmentation, streaming video inference, standalone Windows bundles and device benchmarks.
 
 **v8.0** Python retains Qt, training and annotation. Rust accelerates dataset inspection and runs ONNX inference. See [native guide](docs/native.md).
+
+**v8.1** Select Auto, CPU, CUDA or TensorRT for live ONNX inference. The page shows the active engine and cache status. TensorRT caches are scoped by model, GPU, driver API and runtime versions.
 
 ## 2. Environment and Deployment
 
@@ -256,7 +258,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 8.0 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+The 8.1 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

@@ -42,6 +42,35 @@ class PageTests(unittest.TestCase):
                              signature=dict(path=self.model, size=1, mtime_ns=1))
         self.page._handle(self.metadata)
 
+    def test_onnx_choices_and_pt_device_are_independent(self):
+        p = self.page
+        p.ed_device.setText("1")
+        signature = dict(path="model.onnx", manifest="abc", imgsz=640)
+        hw = dict(gpus=[dict(id=0, name="RTX")], cuda=True, tensorrt=101601)
+        p._handle(dict(self.metadata, signature=signature, hardware=hw))
+        self.assertEqual([p.cb_engine.itemData(i) for i in range(p.cb_engine.count())],
+                         ["auto", "tensorrt:0", "cuda:0", "cpu"])
+        p.cb_engine.setCurrentIndex(1)
+        self.assertEqual(p.get_config()["device"], "tensorrt:0")
+        p._handle(dict(type="started", session_dir="test", engine="tensorrt:0", cache="hit"))
+        self.assertIn("复用缓存", p.engine_info.text())
+        p._invalidate_model()
+        self.assertEqual(p.get_config()["device"], "1")
+        p._show_engines(dict(gpus=[], issues=["unavailable"]))
+        self.assertFalse(p.cb_engine.model().item(p.cb_engine.currentIndex()).isEnabled())
+        p.cb_engine.setCurrentIndex(p.cb_engine.findData("cpu"))
+        self.assertEqual(p.get_config()["device"], "cpu")
+
+    def test_legacy_onnx_gpu_choice_and_no_tensorrt(self):
+        p = self.page
+        p.load_config(dict(model="model.onnx", device="0"))
+        p._show_engines(dict(gpus=[dict(id=0, name="NVIDIA")], cuda=True))
+        self.assertEqual(p.cb_engine.currentData(), "cuda:0")
+        self.assertEqual(p.cb_engine.findData("tensorrt:0"), -1)
+        p.load_config(dict(model="model.onnx", device=""))
+        p._show_engines(dict(gpus=[]))
+        self.assertEqual(p.cb_engine.currentData(), "cpu")
+
     def test_reinspect_same_model_preserves_current_class_selection(self):
         self.page.class_list.item(1).setCheckState(Qt.Checked)
         self.page._invalidate_model()

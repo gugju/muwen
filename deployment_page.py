@@ -146,7 +146,7 @@ class Deployment(QScrollArea):
         row.addWidget(self.cancel)
         row.addWidget(self.build)
         form.addLayout(row)
-        self.gpu_runtime = QCheckBox("附带 NVIDIA 推理组件（需 onnxruntime-gpu，目标机需 CUDA 与 cuDNN）")
+        self.gpu_runtime = QCheckBox("附带 CUDA / TensorRT 接口（需 onnxruntime-gpu，目标机另装对应运行库）")
         self.gpu_runtime.setVisible(native_runtime.available())
         form.addWidget(self.gpu_runtime)
         self.output = label("")

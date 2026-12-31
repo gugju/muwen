@@ -1,4 +1,12 @@
-param([string]$Python = "python")
+param([string]$Python = "python", [string]$TensorRTPath)
+if ($TensorRTPath) {
+    $TensorRTPath = (Resolve-Path -LiteralPath $TensorRTPath -ErrorAction Stop).Path
+    foreach ($dll in "nvinfer_10.dll", "nvonnxparser_10.dll") {
+        if (-not (Test-Path -LiteralPath (Join-Path $TensorRTPath $dll) -PathType Leaf)) {
+            throw "TensorRTPath must point to the directory containing $dll"
+        }
+    }
+}
 $ErrorActionPreference = "Stop"
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -32,6 +40,9 @@ assert backend.native and backend.native.API_VERSION == 2
 print("Rust extension ready", backend.native.__file__)
 '@ | & $env:PYO3_PYTHON -
     if ($LASTEXITCODE) { throw "Rust extension check failed" }
+    if ($TensorRTPath) {
+        Set-Content -Encoding utf8 -LiteralPath (Join-Path $dest "tensorrt-path.txt") -Value $TensorRTPath
+    }
 } finally {
     Pop-Location
 }

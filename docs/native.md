@@ -1,13 +1,23 @@
-# v8.0 混合架构与部署
+# v8.1 混合架构与部署
 
 ## 从训练到实时检测
 
 1. 使用原有 Python 工作流完成训练。在「部署与远程」选择可信的本地检测或分割权重，选择 ONNX，点击「导出并验证」。
 2. 安装原生组件后，导出程序会先用 Python 验证 CPU FP32 前向计算，再启动部署包内的 Rust 引擎验证模型加载。只有两项成功才发布目录。暂存文件在失败时自动清理。
-3. 点击「用于实时检测」，或在「模型应用」选择部署包的 `model.onnx` 并读取类别。切换不会自动打开摄像头。输入边长按导出规格锁定，设备留空或填 `cpu` 使用 CPU，填 `0` 使用第一张 NVIDIA GPU。
+3. 点击「用于实时检测」，或在「模型应用」选择部署包的 `model.onnx` 并读取类别。切换不会自动打开摄像头。输入边长按导出规格锁定，设备列表显示「自动」、CPU 和可用的 GPU 引擎。选择引擎后再开始检测。
 4. 选择本地视频或 USB 摄像头，勾选出现事件类别并开始检测。SEG 实时预览按目标框计数。图片自动标注继续使用 `.pt`。
 
 只有来自可信来源的部署包才应运行。模型 SHA-256 用于检查文件和清单是否一致，无法证明发布者身份。
+
+## 设备检测与缓存
+
+- 「读取模型类别」会在所选 Python 环境中启动独立程序，枚举 CUDA 设备并尝试注册执行提供程序。重新读取可刷新设备。下拉框的提示会给出检测失败的原因。设备编号由 CUDA 决定。
+- 新建 ONNX 配置的「自动」优先 TensorRT，其次 CUDA，最后 CPU。若选择时可用但构建模型失败，请根据错误信息检查运行库或手动切换。手动指定的设备不可用时不会悄悄改用另一设备。旧版 ONNX 的数字配置保留为 CUDA，留空仍为 CPU。PT 保留自己的设备设置。
+- 目标机需准备与 ONNX Runtime 匹配的 NVIDIA 驱动、CUDA、cuDNN 和 TensorRT。部署包勾选 NVIDIA 组件后附带 ONNX Runtime 的 GPU 插件，外部 NVIDIA 运行库单独安装。验证组合为 Windows x64、RTX 5060 Laptop GPU、ONNX Runtime 1.28.0、CUDA 13、TensorRT 10.16.1.11。
+- 桌面端会查找所选环境的 tensorrt_libs 和 torch/lib。也可将 TENSORRT_ROOT 指向官方 TensorRT 解压目录或直接包含 nvinfer_10.dll、nvonnxparser_10.dll 的目录。构建时可追加 -TensorRTPath 指向 DLL 所在目录，写入本机 native-bin/tensorrt-path.txt。显式环境变量优先。独立部署时可将运行库置于 EXE 同级的 tensorrt_libs 目录，或使用 TENSORRT_ROOT 和进程 PATH。
+- 桌面端首次构建时显示等待秒数，允许停止，等待上限为 15 分钟。加载完成后显示实际引擎及缓存状态。缓存位于 %LOCALAPPDATA%\Muwen\trt-v1，可用 MUWEN_TRT_CACHE 指向专用绝对目录。请只用本机可信、非共享的缓存目录。缓存键包含模型 SHA-256、GPU UUID、CUDA 驱动 API 版本、TensorRT 版本和 ONNX Runtime DLL 指纹。
+- 启动时检查缓存文件摘要，未完成或损坏的条目会重建。相同条目正在构建时，其他进程会报告占用。升级显卡驱动、运行库或需要释放空间时，可在关闭全部推理进程后清空专用缓存。缓存不随模型发布。
+- 本机 YOLO11n 640 的两轮单图验证中，首次构建并出图分别耗时 74.4 秒、62.6 秒，第二次自动选中 TensorRT 并复用缓存后分别为 3.5 秒、1.4 秒。每次均检出 5 个目标。耗时包括程序启动、模型加载及图片读写。此数据只适用于该次测试。
 
 ## 独立 Windows 部署
 
@@ -15,13 +25,16 @@
 
 ~~~powershell
 .\vision-runtime.exe D:\images\sample.jpg --conf 0.25
+.\vision-runtime.exe --probe
+.\vision-runtime.exe D:\images\sample.jpg --device auto
 .\vision-runtime.exe D:\images\sample.jpg --device cuda:0
+.\vision-runtime.exe D:\images\sample.jpg --device tensorrt:0
 ~~~
 
 每次生成独立的 `predictions/run-*` 目录，含 `preview.png` 和 `results.json`。JSON 包含类别、置信度、原图像素坐标 xyxy 与耗时，SEG 预览叠加实例掩膜。支持 JPEG、PNG 和 BMP。分割预览采用原型网格近邻采样，不能作为逐像素等价的训练标签。
 
 - 默认打包 CPU 运行库。需要独立 GPU 推理时，使用装有 onnxruntime-gpu 的导出环境，勾选「附带 NVIDIA 推理组件」。目标机需匹配的驱动、CUDA 和 cuDNN。不要在同一环境叠装 CPU 与 GPU 版 ONNX Runtime。
-- `--device tensorrt:0` 是可选接口，另需匹配的 TensorRT 运行库。本机缺少 nvinfer_10.dll，未验证成功。请求的执行提供程序无法注册时会报错。ONNX Runtime 仍可为不支持的算子分配 CPU。
+- 独立 EXE 未传 --device 时仍使用 CPU。results.json 中 device 记录所选引擎，cache 为 built、hit、none 或 off。ONNX Runtime 可以把部分不受支持的算子分配给 CPU。
 - 仅处理平台导出的单输入静态 FP32 检测和分割模型，输入为 1×3×S×S。支持常规 YOLO 输出 [1,4+类别数+掩膜通道数,N] 和端到端输出 [1,N,6+掩膜通道数]。常规输出使用同类 NMS，IoU 为 0.7，最多保留 300 个目标。端到端输出不重复 NMS。形状不支持或有歧义时拒绝解码。导出验证不保证每个第三方模型的解码语义。
 - 目标机若使用原来的 Python 脚本，请参阅[部署指南](deployment.md)。TorchScript 仍走 Python。
 
@@ -61,10 +74,13 @@ python benchmarks/pipeline.py --images 300 --repeat 5
 python benchmarks/runtime.py D:\bundle\model.onnx D:\images\bus.jpg --compare --video
 python benchmarks/runtime.py D:\bundle\model.onnx D:\images\bus.jpg --device 0 --repeat 40
 python docs/smoke_deploy.py
+# 可选，需要 NVIDIA 设备和可信的 ONNX 部署包，使用独立的临时缓存测试中断、构建和复用
+python docs/smoke_tensorrt.py D:\bundle\model.onnx D:\images\bus.jpg
+python benchmarks/runtime.py D:\bundle\model.onnx D:\images\bus.jpg --device tensorrt:0 --video --compare
 cargo test --manifest-path rust/Cargo.toml --workspace --release --locked
 ~~~
 
-在 Ryzen 9 8940HX 和 RTX 5060 笔记本上，300 张合成 1080p JPEG 的扫描中位数为 Rust 450 ms、Python 620 ms，均为 5 次。Rust 路径的 24 张 JPEG 缩略图首次生成约 269 ms，命中缓存后中位数约 54 ms。首次生成和缓存读取的收益由两种后端共享。
+以下为 v8.0 基线。在 Ryzen 9 8940HX 和 RTX 5060 笔记本上，300 张合成 1080p JPEG 的扫描中位数为 Rust 450 ms、Python 620 ms，均为 5 次。Rust 路径的 24 张 JPEG 缩略图首次生成约 269 ms，命中缓存后中位数约 54 ms。首次生成和缓存读取的收益由两种后端共享。
 
 下表使用 YOLO11n，输入边长 640，重复传输同一张 bus.jpg 解码帧 40 次，含管道传输、预处理、推理和解码。采集、Qt 绘制、事件落盘和训练均未计入。
 

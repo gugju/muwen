@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -120,7 +121,10 @@ def validate_options(options):
     if isinstance(cooldown, bool) or not isinstance(cooldown, (int, float)) or not math.isfinite(cooldown) or cooldown < 0:
         raise ValueError("事件间隔必须为非负秒数")
     device = options.get("device", "").strip()
-    if device and device != "cpu" and not device.isdecimal():
+    if "manifest" in signature:
+        if device and not re.fullmatch(r"cpu|auto|[0-9]{1,3}|(?:cuda|tensorrt):(?:0|[1-9][0-9]{0,2})", device):
+            raise ValueError("ONNX 设备请选择自动、CPU、CUDA 或 TensorRT")
+    elif device and device != "cpu" and not device.isdecimal():
         raise ValueError("设备请留空自动、填写 cpu 或单个 GPU 编号")
     if not options.get("output", "").strip():
         raise ValueError("请指定事件保存目录")
@@ -192,7 +196,8 @@ def run_detection(model, options, metadata, stop, *, capture=None, publish=emit)
             fps = 25.0
         session = dict(model=signature, task=metadata["task"], names=metadata["names"],
                        source_kind=options["source_kind"], source=source, conf=options["conf"],
-                       imgsz=options["imgsz"], device=options.get("device", ""),
+                       imgsz=options["imgsz"], device=metadata.get("engine", options.get("device", "")),
+                       cache=metadata.get("cache", "off"),
                        event_classes=sorted(selected), cooldown=rule.cooldown, release=rule.release,
                        started_at=datetime.now(timezone.utc).astimezone().isoformat())
         store = EventStore(options["output"], session)
@@ -304,11 +309,24 @@ def main():
                     from ultralytics import YOLO
                     model = YOLO(signature["path"])
                 metadata = describe_model(model, signature)
+                if args.mode == "inspect" and "manifest" in signature:
+                    from native_runtime import probe_hardware
+                    metadata["hardware"] = probe_hardware()
                 emit("model", **metadata)
                 if args.mode == "run":
                     if "manifest" in signature:
-                        model.start(options)
                         try:
+                            model.start(options, stop, lambda seconds: emit("warming", seconds=seconds))
+                        except RuntimeError:
+                            if not stop.is_set():
+                                raise
+                            emit("ended", reason="已停止", frames=0, session_dir="")
+                            return
+                        try:
+                            if stop.is_set():
+                                emit("ended", reason="已停止", frames=0, session_dir="")
+                                return
+                            metadata.update(engine=model.device, cache=model.cache)
                             run_detection(model, options, metadata, stop)
                         finally:
                             model.close()
