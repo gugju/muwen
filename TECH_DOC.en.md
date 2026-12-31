@@ -1,8 +1,10 @@
-# YOLO Dataset Toolkit 8.1 — Technical Documentation (English)
+# 视觉数据标注与模型训练部署软件 V8.1.1 — Technical Documentation (English)
 
-Application version: **8.1**; document date: 2026-12-31. The historical `v4.1` and `v4.0` tags remain unchanged.
+Application version: **8.1.1**; document date: 2026-12-31. The historical `v4.1` and `v4.0` tags remain unchanged.
 
 For deployment, maintenance, and extension. Describes the current Qt implementation, not the archived tkinter architecture. [中文](TECH_DOC.zh-CN.md) · [Usage](README.md) · [Changelog](CHANGELOG.md).
+
+The desktop window, training console and generated training configurations use the name and version from product_info.py. The About dialog copies only the product name and version.
 
 ## 1. Product Scope
 
@@ -258,7 +260,7 @@ Synthetic samples/random SEG models test pipelines/formats, not real-object accu
 
 ## 12. Versioning and Maintenance
 
-The 8.1 feature release is committed locally after validation. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
+Validate each release before committing locally. Keep `v4.1` and `v4.0` (at `259fa87`) unchanged; no GitHub Release page is created. Keep application version, README badge, bilingual docs and CHANGELOG synchronized; clarify ambiguous increments first.
 
 Verified changes commit locally first; remote pushes need explicit authorization. Preserve unrelated edits, tags, and frozen materials. Recheck task exclusion/stopping/failed outputs, class IDs, coordinates, and backups when modifying task entry points.
 

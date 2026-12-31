@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================
-rem  YOLO Dataset Toolkit - launcher
+rem  Visual Data Annotation and Model Training and Deployment - launcher
 rem  Check customer-provided environment; never auto-install packages
 rem  NOTE: keep this file ASCII-only. cmd.exe parses .bat in the
 rem  system codepage (GBK); UTF-8 Chinese comments corrupt parsing.

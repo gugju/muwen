@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+from product_info import APP_DISPLAY_NAME
+
 FORMATS = {
     "auto": "自动识别（YOLO / VOC / Labelme）",
     "yolo_detect": "YOLO 检测 TXT",
@@ -433,7 +435,7 @@ def prepare_training_dataset(dataset_root, project_root, names, task, *, images_
             (label_dir / (image.stem + ".txt")).write_text(text, encoding="utf-8")
     (output / "classes.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
     p = output.resolve().as_posix()
-    lines = ["# YOLO 工具箱：训练任务副本，原标注保留", "path: " + json.dumps(p),
+    lines = [f"# {APP_DISPLAY_NAME} 训练任务副本，原标注保留", "path: " + json.dumps(p),
              "train: images/train", "val: images/val"]
     if data.get("test"):
         lines.append("test: images/test")

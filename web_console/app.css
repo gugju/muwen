@@ -8,7 +8,8 @@
 body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.55 "Microsoft YaHei UI","PingFang SC",sans-serif}
 header,main{max-width:1180px;margin:auto;padding:0 4vw}
 header,.heading,.caption{display:flex;align-items:center;gap:14px}
-header{height:80px;border-bottom:1px solid var(--border);color:var(--focus);font:700 20px "Bahnschrift",sans-serif}
+header{min-height:80px;flex-wrap:wrap;border-bottom:1px solid var(--border);color:var(--focus);font:700 20px "Bahnschrift",sans-serif}
+header strong{flex:1 1 400px;min-width:0;text-wrap:balance}
 header span{color:var(--foreground);font-size:17px}
 select,button,input{font:inherit;color:inherit;border-radius:6px;border:1px solid var(--border);background:var(--surface);padding:10px 16px}
 button{cursor:pointer;font-weight:600}

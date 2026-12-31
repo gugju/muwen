@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-YOLO数据集工具箱 —— 核心逻辑层
+视觉数据标注与模型训练部署软件 —— 核心逻辑层
 =================================
 版本: 3.0 (2026-08-26) —— 训练高级参数可调
 既可被 yolo_tool.py (GUI) 导入复用，也可独立命令行运行：
@@ -26,6 +26,8 @@ import shutil
 import sys
 import time
 import traceback
+
+from product_info import APP_DISPLAY_NAME
 
 IMG_EXTS = (".jpg", ".jpeg", ".png")
 VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".flv", ".wmv")
@@ -527,7 +529,7 @@ def build_yaml(dataset_root, names, out_path):
         raise JobError("类别名为空，无法生成 yaml（请先完成步骤②）")
     p = os.path.abspath(dataset_root).replace("\\", "/").rstrip("/")
     lines = [
-        "# 本文件由 YOLO数据集工具箱 自动生成",
+        f"# 本文件由 {APP_DISPLAY_NAME} 自动生成",
         f'path: "{p}"',
         f'train: "{p}/images/train"',
         f'val: "{p}/images/val"',
@@ -754,7 +756,7 @@ def analyze_label_quality(images_dir, labels_dir):
 # ---------------------------------------------------------------- #
 
 def main():
-    ap = argparse.ArgumentParser(description="YOLO数据集工具箱 核心作业进程")
+    ap = argparse.ArgumentParser(description=f"{APP_DISPLAY_NAME} 核心作业进程")
     ap.add_argument("--job", required=True,
                     choices=["extract", "train", "predict"])
 

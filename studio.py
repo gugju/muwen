@@ -92,7 +92,6 @@ class Studio(QWidget):
         p = self.host.pal
         small = self.narrow()
         self.host.logo.setPixmap(qt_theme.make_icon("logo", p["focus"], 26).pixmap(26, 26))
-        self.host.badge_label.setVisible(not small)
         self.rail.setFixedWidth(58 if small else 164)
         for heading, group in self.sections.values():
             heading.setVisible(not small)

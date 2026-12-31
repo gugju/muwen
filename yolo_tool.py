@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-YOLO数据集工具箱 —— GUI 主程序（Qt 版）
+视觉数据标注与模型训练部署软件 —— GUI 主程序（Qt 版）
 ================================
-版本: v8.1 (2026-12-31) — TensorRT 推理与引擎缓存
+版本: V8.1.1 (2026-12-31) — 统一软件名称及版本显示，新增关于窗口
 运行方式: 双击 启动工具.bat（优先用带 ultralytics 的 yolo 环境 Python）
 
 七个页签对应完整工作流:
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
 
 from app_config import Config, DEFAULT_CONFIG
+from product_info import APP_DISPLAY_NAME, APP_TITLE, APP_VERSION
 from task_manager import TaskManager, JobRunner
 from project_store import ProjectStore
 from training_batch import TrainingBatch, comparison_rows, write_comparison
@@ -60,8 +61,6 @@ from workflow_status import WorkflowStatus, scan_project
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
-APP_TITLE = "YOLO 数据集工具箱"
-APP_VERSION = "v8.1"
 
 STEP_TITLES = [
     "① 视频抽帧",
@@ -233,11 +232,52 @@ class SegmentedBar(QFrame):
 # GUI 主应用
 # ================================================================ #
 
+class AboutDialog(QDialog):
+    """Show the identity of this installation without loading an inference backend."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle(f"关于 {APP_DISPLAY_NAME}")
+        self.setMinimumWidth(550)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 24, 26, 22)
+        layout.setSpacing(14)
+        heading = QHBoxLayout()
+        logo = QLabel(self)
+        logo.setPixmap(parent.windowIcon().pixmap(40, 40))
+        heading.addWidget(logo)
+        heading.addWidget(mk_label(self, APP_TITLE, "title"))
+        heading.addWidget(mk_label(self, APP_VERSION, "badge"))
+        heading.addStretch()
+        layout.addLayout(heading)
+        layout.addWidget(mk_label(self, "面向目标检测与实例分割的视觉模型开发工作台。", "muted"))
+        details = QGridLayout()
+        details.setHorizontalSpacing(20)
+        details.setVerticalSpacing(12)
+        for row, (stage, description) in enumerate((
+            ("数据标注", "从视频抽帧，复核标注，保存数据集版本。"),
+            ("模型训练", "管理训练队列，对比实验指标，查找模型权重。"),
+            ("部署验证", "导出模型，通过本地视频或摄像头验证效果。"),
+        )):
+            details.addWidget(mk_label(self, stage, "info"), row, 0)
+            details.addWidget(mk_label(self, description, word_wrap=True), row, 1)
+        details.setColumnStretch(1, 1)
+        layout.addLayout(details)
+        actions = QHBoxLayout()
+        actions.addWidget(make_btn(self, "复制名称与版本", on_click=self.copy_identity))
+        actions.addStretch()
+        actions.addWidget(make_btn(self, "关闭", "primary", self.accept))
+        layout.addLayout(actions)
+
+    def copy_identity(self):
+        QApplication.clipboard().setText(APP_DISPLAY_NAME)
+
+
 class App(QMainWindow):
     def __init__(self):
         super().__init__()
         self._ui_queue = queue.Queue()
-        self.setWindowTitle(APP_TITLE)
+        self.setWindowTitle(APP_DISPLAY_NAME)
         self.resize(1200, 810)
         self.setMinimumSize(720, 520)
 
@@ -293,7 +333,7 @@ class App(QMainWindow):
         self._ui_timer.timeout.connect(self._drain_ui)
         self._ui_timer.start(80)
         self.studio.refresh()
-        self.log("欢迎使用 YOLO 数据集工具箱。请先在顶部选择项目根目录。")
+        self.log(f"欢迎使用{APP_DISPLAY_NAME}。请先在顶部选择项目根目录。")
         self.log("流程建议按页签顺序: 抽帧→抽取20%→标注→训练→预测→微调划分→二次训练")
         self._report_env()
         qt_theme.try_dark_titlebar(self, qt_theme.is_dark_palette(self.theme_mode))
@@ -370,6 +410,7 @@ class App(QMainWindow):
         if tier == self._tier:
             return
         self._tier = tier
+        self._place_project_controls()
         self.setStyleSheet(qt_theme.build_qss(self.pal, tier))
         self._render_steps()
 
@@ -837,6 +878,18 @@ class App(QMainWindow):
 
     # ---------------- UI 构建 ---------------- #
 
+    def _place_project_controls(self):
+        # Keep the product name readable without squeezing the editable path.
+        if self._tier == "s":
+            self.header_layout.addWidget(self.training_context, 1, 0, 1, 7)
+        else:
+            self.header_layout.addWidget(self.training_context, 0, 3)
+
+    def _show_about(self):
+        dialog = AboutDialog(self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.open()
+
     def _build_ui(self):
         central = QWidget(self)
         self.setCentralWidget(central)
@@ -847,21 +900,20 @@ class App(QMainWindow):
         # —— 顶栏（Transparent Nav 风格）——
         header = QFrame()
         header.setObjectName("header")
-        hlay = QVBoxLayout(header)
-        hlay.setContentsMargins(10, 8, 10, 6)
-        hlay.setSpacing(6)
-
-        title_row = QHBoxLayout()
+        self.header_layout = QGridLayout(header)
+        self.header_layout.setContentsMargins(10, 8, 10, 6)
+        self.header_layout.setSpacing(6)
+        self.header_layout.setColumnStretch(3, 1)
         self.logo = QLabel(header)
-        title_row.addWidget(self.logo)
-        self.title_label = mk_label(header, "YOLO", "title")
-        self.title_label.setToolTip(APP_TITLE)
-        title_row.addWidget(self.title_label)
+        self.header_layout.addWidget(self.logo, 0, 0)
+        self.title_label = mk_label(header, APP_TITLE, "title")
+        self.header_layout.addWidget(self.title_label, 0, 1)
         self.badge_label = mk_label(header, APP_VERSION, "badge")
-        title_row.addWidget(self.badge_label)
-        title_row.addSpacing(8)
+        self.header_layout.addWidget(self.badge_label, 0, 2, Qt.AlignVCenter)
         self.history_button = make_btn(header, "训练历史", on_click=self._show_history)
-        title_row.addWidget(self.history_button)
+        self.header_layout.addWidget(self.history_button, 0, 4)
+        self.about_button = make_btn(header, "关于", on_click=self._show_about)
+        self.header_layout.addWidget(self.about_button, 0, 5)
 
         self.cb_theme = QComboBox(header)
         self.cb_theme.setAccessibleName("界面主题")
@@ -869,8 +921,7 @@ class App(QMainWindow):
         self.cb_theme.setCurrentText(
             self.pal["label"])
         self.cb_theme.currentTextChanged.connect(self.on_theme_combo)
-        title_row.addWidget(self.cb_theme)
-        hlay.addLayout(title_row)
+        self.header_layout.addWidget(self.cb_theme, 0, 6)
 
         self.training_context = QWidget()
         context_layout = QVBoxLayout(self.training_context)
@@ -895,7 +946,7 @@ class App(QMainWindow):
 
         self.refresh_button = make_btn(header, "刷新状态", on_click=self.refresh_workflow_steps)
         root_row.addWidget(self.refresh_button)
-        title_row.insertWidget(4, self.training_context, 1)
+        self._place_project_controls()
         root_lay.addWidget(header)
 
         self.workspace_stack = QStackedWidget()
@@ -3145,6 +3196,8 @@ def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")   # 与 QSS 配合最稳（下拉箭头/复选框渲染一致）
     app.setApplicationName(APP_TITLE)
+    app.setApplicationDisplayName(APP_DISPLAY_NAME)
+    app.setApplicationVersion(APP_VERSION)
     win = App()
     win.show()
     sys.exit(app.exec())

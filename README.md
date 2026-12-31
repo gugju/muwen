@@ -1,4 +1,4 @@
-# YOLO 数据集工具箱 (YOLO Dataset Toolkit)
+# 视觉数据标注与模型训练部署软件
 
 > 一站式 YOLO 检测数据集制作与训练 GUI 工具 —— 从视频到模型的完整闭环
 
@@ -6,9 +6,11 @@
 ![GUI](https://img.shields.io/badge/GUI-PySide6%20Qt-009688)
 ![Framework](https://img.shields.io/badge/ultralytics-8.4-7B1FA2)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue)
-![Version](https://img.shields.io/badge/Version-8.1-brightgreen)
+![Version](https://img.shields.io/badge/Version-8.1.1-brightgreen)
 
 一个覆盖 **视频抽帧 → 数据划分 → 标注 → 训练 → 半自动预标注 → 微调 → 最终划分 → 二次训练** 完整流程的图形化工具。适合需要反复制作和训练 YOLO 检测数据集的算法工程师，无需手写脚本、手动改路径。
+
+**8.1.1（2026-12-31）** 桌面窗口、Web 训练控制台和新生成的训练配置使用统一的软件全称与版本号。点击右上角的“关于”可查看并复制名称和版本。
 
 **8.1（2026-12-31）** ONNX 实时检测新增自动选卡、CPU、CUDA 和 TensorRT 选择。显示实际引擎与缓存状态，按模型、显卡、驱动 API 和运行库隔离缓存。[设备与部署说明](docs/native.md)
 
@@ -54,7 +56,7 @@
 
 **4.2（2026-12-08）**：④/⑦可对平铺的外部标注一键生成划分副本，④/⑤/⑦可选择其他目录的本地权重；YOLO 训练后生成[离线诊断与参数建议](docs/training-analysis.md)。版本变化见 [更新日志](CHANGELOG.md)。
 
-8.1 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
+8.1.1 技术文档：[中文版](TECH_DOC.zh-CN.md) · [English](TECH_DOC.en.md)（部署、架构、数据/进程协议、算法与验证边界）。
 
 技术选型：[YOLO、传统 OpenCV 与融合方案优缺点对比报告](docs/yolo-opencv-comparison-report.zh-CN.md)（含融合设计、风险与公平验证方案，非横向实测成绩）。
 
@@ -160,6 +162,7 @@ python yolo_tool.py
 
 ```
 ├── yolo_tool.py        # GUI 主程序（PySide6/Qt，7页签）
+├── product_info.py     # 桌面、Web 和训练配置共用的软件名称及版本
 ├── app_config.py       # JSON 设置与旧配置迁移
 ├── task_manager.py     # 工作区互斥、停止入口与子进程队列
 ├── training_batch.py   # 训练参数快照、批次状态、指标与 CSV
@@ -187,8 +190,8 @@ python yolo_tool.py
 ├── qt_charts.py        # 检测框/轮廓训练指标对比
 ├── launch_tool.ps1     # 客户环境检查与启动
 ├── 启动工具.bat         # Windows 一键启动脚本
-├── TECH_DOC.zh-CN.md   # 8.1 中文技术文档
-├── TECH_DOC.en.md      # 8.1 English technical documentation
+├── TECH_DOC.zh-CN.md   # 8.1.1 中文技术文档
+├── TECH_DOC.en.md      # 8.1.1 English technical documentation
 ├── TECH_DOC.md         # 保留历史交接记录，链接现行中英技术文档
 ├── requirements.txt    # Python 依赖
 └── config.json         # 运行时自动生成（路径/参数记忆）

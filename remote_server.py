@@ -1,10 +1,13 @@
 """Small loopback HTTP adapter. The Qt thread owns all training and snapshots."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from html import escape
 import json
 from pathlib import Path
 import queue
 import secrets
 import threading
+
+from product_info import APP_DISPLAY_NAME
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -92,7 +95,10 @@ class Service:
         for file, mime in [("index.html", "text/html"), ("app.js", "text/javascript"), ("app.css", "text/css"),
                            ("logo.svg", "image/svg+xml"), ("themes.json", "application/json")]:
             path = Path(__file__).with_name("web_console") / file
-            self.assets["/" if file == "index.html" else "/" + file] = (path.read_bytes(), mime)
+            content = path.read_bytes()
+            if file == "index.html":
+                content = content.replace(b"{{APP_DISPLAY_NAME}}", escape(APP_DISPLAY_NAME).encode())
+            self.assets["/" if file == "index.html" else "/" + file] = (content, mime)
         self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.host = "127.0.0.1:" + str(self.http.server_port)
         self.url = "http://" + self.host

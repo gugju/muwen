@@ -2,6 +2,7 @@ import http.client
 import json
 import unittest
 from remote_server import Service
+from product_info import APP_DISPLAY_NAME
 
 
 class RemoteTests(unittest.TestCase):
@@ -34,6 +35,12 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(self.request("/api/state", Host="example.com"), 403)
         self.assertEqual(self.request("/api/state"), 200)
         self.assertEqual(self.request("/config.json"), 404)
+
+    def test_console_uses_desktop_product_identity(self):
+        page = self.s.assets["/"][0].decode()
+        self.assertIn(f"<title>{APP_DISPLAY_NAME} · 训练控制台</title>", page)
+        self.assertIn(f"<strong>{APP_DISPLAY_NAME} ", page)
+        self.assertNotIn("{{APP_DISPLAY_NAME}}", page)
 
     def test_limited_commands(self):
         for epochs in (False, -1, 1001, 0, "1", 1.5):

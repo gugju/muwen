@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import unittest
 
+from product_info import APP_DISPLAY_NAME, APP_TITLE, APP_VERSION
+
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -12,23 +14,20 @@ class ReleaseVersionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = ast.parse((REPO / "yolo_tool.py").read_text(encoding="utf-8"))
-        cls.version = next(
-            ast.literal_eval(node.value)
-            for node in cls.source.body
-            if isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == "APP_VERSION"
-                    for target in node.targets)
-        )
-        cls.number = cls.version.removeprefix("v")
+        cls.version = APP_VERSION
+        cls.number = cls.version.removeprefix("V")
 
-    def test_version_follows_existing_tag_format(self):
-        self.assertRegex(self.version, r"^v\d+\.\d+(?:\.\d+)?$")
+    def test_version_and_display_name(self):
+        self.assertRegex(self.version, r"^V\d+\.\d+(?:\.\d+)?$")
+        self.assertEqual(APP_DISPLAY_NAME, f"{APP_TITLE} {self.version}")
 
     def test_source_header_matches_program_version(self):
         self.assertIn(f"版本: {self.version} (", ast.get_docstring(self.source))
+        self.assertTrue(ast.get_docstring(self.source).startswith(APP_TITLE))
 
     def test_readme_badge_matches_program_version(self):
         readme = (REPO / "README.md").read_text(encoding="utf-8")
+        self.assertEqual(readme.splitlines()[0], f"# {APP_TITLE}")
         self.assertIn(f"/badge/Version-{self.number}-brightgreen", readme)
 
     def test_technical_doc_matches_program_version(self):
@@ -44,6 +43,7 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_bilingual_technical_docs_match_current_version(self):
         for filename in ("TECH_DOC.zh-CN.md", "TECH_DOC.en.md"):
             doc = (REPO / filename).read_text(encoding="utf-8")
+            self.assertIn(APP_TITLE, doc.splitlines()[0])
             self.assertIn(self.number, doc.splitlines()[0])
             self.assertIn(f"**{self.number}**", doc.splitlines()[2])
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import yolo_tool
@@ -33,6 +33,31 @@ class StudioTests(unittest.TestCase):
             self.app.processEvents()
             time.sleep(.01)
             self.assertLess(time.monotonic(), deadline)
+
+    def test_identity_and_about(self):
+        from product_info import APP_DISPLAY_NAME, APP_TITLE, APP_VERSION
+        self.assertEqual(self.w.windowTitle(), APP_DISPLAY_NAME)
+        self.assertEqual(self.w.title_label.text(), APP_TITLE)
+        self.assertEqual(self.w.badge_label.text(), APP_VERSION)
+        for width in (720, 1000, 1360, 800):
+            self.w.resize(width, 760)
+            self.w._apply_win_scale()
+            self.app.processEvents()
+            self.assertTrue(self.w.badge_label.isVisible())
+            self.assertGreaterEqual(self.w.title_label.width(), self.w.title_label.sizeHint().width())
+            self.assertLess(self.w.cb_theme.geometry().right(), self.w.width())
+        with patch.object(yolo_tool.AboutDialog, "open", autospec=True) as opened:
+            self.w.about_button.click()
+            opened.assert_called_once()
+        about = self.w.findChild(yolo_tool.AboutDialog)
+        self.assertIn(APP_DISPLAY_NAME, about.windowTitle())
+        labels = [label.text() for label in about.findChildren(QLabel)]
+        self.assertIn(APP_TITLE, labels)
+        self.assertIn(APP_VERSION, labels)
+        with patch.object(yolo_tool.QApplication, "clipboard") as clipboard:
+            about.copy_identity()
+            clipboard.return_value.setText.assert_called_once_with(APP_DISPLAY_NAME)
+        about.close()
 
     def test_data_browser_and_version(self):
         from PIL import Image

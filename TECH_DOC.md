@@ -1,10 +1,10 @@
-# YOLO 数据集工具箱 — 技术交接文档
+# 视觉数据标注与模型训练部署软件 — 技术交接文档
 
-> 8.1 现行技术文档：[中文](TECH_DOC.zh-CN.md) / [English](TECH_DOC.en.md)。本文件保留历史交接记录；以下旧文件结构、tkinter、旧输出路径和过往测试数量不应作为当前实现依据。
+> 8.1.1 现行技术文档：[中文](TECH_DOC.zh-CN.md) / [English](TECH_DOC.en.md)。本文件保留历史交接记录；以下旧文件结构、tkinter、旧输出路径和过往测试数量不应作为当前实现依据。
 
 | | |
 |---|---|
-| **版本** | 8.1 Qt，2026-12-31，TensorRT 推理与引擎缓存 |
+| **版本** | 8.1.1 Qt，2026-12-31，产品名称、版本与关于窗口 |
 | **作者** | muwen（由 Claude Code 协助开发） |
 | **用途** | 一站式 YOLO 检测数据集制作 + 训练 GUI 工具 |
 | **技术栈** | Python 3.11 / PySide6 Qt / ultralytics / OpenCV / Pillow / Rust（可选） / ONNX Runtime |
